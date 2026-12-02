@@ -6,7 +6,7 @@
  */
 
 import { optionalInteger, optionalString, requiredString, type ResolvedCiteConfig } from './config.js'
-import { extractDois, lookupDoi, searchWorks, type FetchLike, type Work } from './crossref.js'
+import { CrossrefCache, extractDois, lookupDoi, searchWorks, type FetchLike, type Work } from './crossref.js'
 import { buildBibtex, buildCitation, readStyle } from './format.js'
 
 export interface ContentBlock {
@@ -122,12 +122,12 @@ function executionSignal(exec: unknown): AbortSignal | undefined {
 const CHECK_CONCURRENCY = 3
 export const MAX_DOI_CHECKS = 50
 
-export async function checkDois(text: string, cfg: ResolvedCiteConfig, limit: number, fetchImpl?: FetchLike, signal?: AbortSignal) {
+export async function checkDois(text: string, cfg: ResolvedCiteConfig, limit: number, fetchImpl?: FetchLike, signal?: AbortSignal, cache?: CrossrefCache) {
   signal?.throwIfAborted()
   const dois = extractDois(text).slice(0, limit)
   const results = await mapWithConcurrency(dois, CHECK_CONCURRENCY, async (doi) => {
     try {
-      const work = await lookupDoi(doi, cfg, fetchImpl, signal)
+      const work = cache !== undefined ? await cache.lookup(doi, cfg, fetchImpl, signal) : await lookupDoi(doi, cfg, fetchImpl, signal)
       return { doi, ok: true, title: work.title, url: work.url }
     } catch (error) {
       signal?.throwIfAborted()
@@ -142,7 +142,8 @@ function workLabel(work: Work): string {
   return title + '（' + (work.year > 0 ? work.year + ', ' : '') + (work.containerTitle !== '' ? work.containerTitle : work.publisher) + '）'
 }
 
-export function buildCiteTools(cfg: ResolvedCiteConfig, fetchImpl?: FetchLike): CiteToolDefinition[] {
+/** cache 在 cite_lookup / cite_format / cite_bibtex / cite_check 之间共享同一 DOI 的查询结果。 */
+export function buildCiteTools(cfg: ResolvedCiteConfig, fetchImpl?: FetchLike, cache: CrossrefCache = new CrossrefCache()): CiteToolDefinition[] {
   const citeLookup: CiteToolDefinition = {
     name: 'cite_lookup',
     description: '查询文献元数据：给 DOI 精确查询，或给题录文本（标题/作者/刊名）到 Crossref 检索。返回归一化后的作者、标题、期刊、年份、卷期页、DOI 等信息。',
@@ -162,16 +163,17 @@ export function buildCiteTools(cfg: ResolvedCiteConfig, fetchImpl?: FetchLike): 
       const query = optionalString(args, 'query')
       if (doi === undefined && query === undefined) throw new Error('cite_lookup 需要 doi 或 query 参数（至少一个）。')
       if (doi !== undefined) {
-        const work = await lookupDoi(doi, cfg, fetchImpl, executionSignal(exec))
+        const work = await cache.lookup(doi, cfg, fetchImpl, executionSignal(exec))
         return { count: 1, works: [work] }
       }
       const queryDoi = extractDois(query!)[0]
       if (queryDoi !== undefined) {
-        const work = await lookupDoi(queryDoi, cfg, fetchImpl, executionSignal(exec))
+        const work = await cache.lookup(queryDoi, cfg, fetchImpl, executionSignal(exec))
         return { count: 1, works: [work], matchedDoi: queryDoi }
       }
       const limit = optionalInteger(args, 'limit', '返回条数', 1, 10, 5)
       const works = await searchWorks(query!, limit, cfg, fetchImpl, executionSignal(exec))
+      for (const work of works) cache.remember(work)
       if (works.length === 0) throw new Error('Crossref 没有找到匹配文献，请尝试更精确的标题/作者。')
       return { count: works.length, works }
     },
@@ -180,7 +182,7 @@ export function buildCiteTools(cfg: ResolvedCiteConfig, fetchImpl?: FetchLike): 
 
   const citeFormat: CiteToolDefinition = {
     name: 'cite_format',
-    description: '按 DOI 生成规范参考文献条目。style 支持 gb-t-7714（默认，中国论文标准）、apa、ieee、mla、chicago；lang 为 zh 或 en（影响电子文献引用日期措辞）。',
+    description: '按 DOI 生成规范参考文献条目。style 支持 gb-t-7714（默认，中国论文标准）、apa、ieee、mla、chicago；lang 为 zh 或 en（只影响缺失数据占位词，如 佚名/Anonymous；GB/T「等 / et al.」按被引文献语言选择，电子文献引用日期按本机日期写成 [YYYY-MM-DD]）。',
     parameters: compileParameters({
       doi: { type: 'string', required: true, description: '文献 DOI（必填）。' },
       style: { type: 'string', enum: ['gb-t-7714', 'apa', 'ieee', 'mla', 'chicago'], description: '引用格式（默认 gb-t-7714）。' },
@@ -195,7 +197,7 @@ export function buildCiteTools(cfg: ResolvedCiteConfig, fetchImpl?: FetchLike): 
       const doi = requiredString(args, 'doi', 'DOI')
       const style = readStyle(args.style)
       const lang = args.lang === 'en' ? 'en' : 'zh'
-      const work = await lookupDoi(doi, cfg, fetchImpl, executionSignal(exec))
+      const work = await cache.lookup(doi, cfg, fetchImpl, executionSignal(exec))
       const citation = buildCitation(work, style, lang)
       return { doi: work.doi || doi, style, citation, work }
     },
@@ -217,7 +219,7 @@ export function buildCiteTools(cfg: ResolvedCiteConfig, fetchImpl?: FetchLike): 
       const args = (rawArgs ?? {}) as Record<string, unknown>
       const doi = requiredString(args, 'doi', 'DOI')
       const key = optionalString(args, 'key')
-      const work = await lookupDoi(doi, cfg, fetchImpl, executionSignal(exec))
+      const work = await cache.lookup(doi, cfg, fetchImpl, executionSignal(exec))
       const bibtex = buildBibtex(work, key)
       return { doi: work.doi || doi, ...(key !== undefined ? { key } : {}), bibtex }
     },
@@ -243,7 +245,7 @@ export function buildCiteTools(cfg: ResolvedCiteConfig, fetchImpl?: FetchLike): 
       const args = (rawArgs ?? {}) as Record<string, unknown>
       const text = requiredString(args, 'text', '待检查文本')
       const maxChecks = optionalInteger(args, 'maxChecks', '校验数量', 1, MAX_DOI_CHECKS, 10)
-      return checkDois(text, cfg, maxChecks, fetchImpl, executionSignal(exec))
+      return checkDois(text, cfg, maxChecks, fetchImpl, executionSignal(exec), cache)
     },
     timeoutMs: cfg.timeoutMs * Math.ceil(MAX_DOI_CHECKS / CHECK_CONCURRENCY) + 5000,
   }

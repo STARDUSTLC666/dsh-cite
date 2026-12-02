@@ -24,16 +24,16 @@ function fakeFetch() {
 
 test('GB/T 7714 引文格式', () => {
   const citation = buildCitation(work, 'gb-t-7714')
-  assert.match(citation, /Lovelace Ada, Hopper Grace/)
+  assert.match(citation, /^LOVELACE A, HOPPER G\. /)
   assert.match(citation, /Deep learning for citation\[J\]/)
   assert.match(citation, /Nature, 2024, 600\(12\): 1-9/)
 })
 
 test('APA / IEEE / MLA / Chicago 引文格式', () => {
   assert.match(buildCitation(work, 'apa'), /Lovelace, A\.\, & Hopper, G\. \(2024\)/)
-  assert.match(buildCitation(work, 'ieee'), /A\. Lovelace, and G\. Hopper, "Deep learning for citation," Nature, vol\. 600, no\. 12, pp\. 1-9, 2024\. doi: 10\.1038\/nature12345\./)
+  assert.match(buildCitation(work, 'ieee'), /A\. Lovelace and G\. Hopper, "Deep learning for citation," Nature, vol\. 600, no\. 12, pp\. 1–9, 2024, doi: 10\.1038\/nature12345\./)
   assert.match(buildCitation(work, 'mla'), /Lovelace, Ada, and Grace Hopper/)
-  assert.match(buildCitation(work, 'chicago'), /Ada Lovelace, Grace Hopper, "Deep learning for citation", Nature/)
+  assert.match(buildCitation(work, 'chicago'), /Ada Lovelace and Grace Hopper, "Deep learning for citation," Nature 600, no\. 12 \(2024\): 1–9, https:\/\/doi\.org\/10\.1038\/nature12345\.$/)
 })
 
 test('BibTeX 生成', () => {
@@ -114,9 +114,9 @@ test('多文献类型（会议论文、图书章节、专著、学位论文、�
     containerTitle: 'Handbook of Knowledge Tools', publisher: 'Academic Press',
     year: 2026, language: 'en', volume: '', issue: '', page: '45-68', url: 'https://doi.org/10.1000/chap-1', isbn: '978-0-12-345678-9',
   }
-  assert.equal(buildCitation(chapter, 'gb-t-7714', 'zh'), 'Chen Lin. Spatial Libraries[M]//Handbook of Knowledge Tools. Academic Press, 2026: 45-68.')
-  assert.match(buildCitation(chapter, 'apa', 'en'), /In Handbook of Knowledge Tools \(pp\. 45-68\)\. Academic Press\. https:\/\/doi\.org\/10\.1000\/chap-1/)
-  assert.match(buildCitation(chapter, 'ieee', 'en'), /in Handbook of Knowledge Tools, pp\. 45-68, 2026\. doi: 10\.1000\/chap-1\./)
+  assert.equal(buildCitation(chapter, 'gb-t-7714', 'zh'), 'CHEN L. Spatial Libraries[M]//Handbook of Knowledge Tools. Academic Press, 2026: 45-68.')
+  assert.match(buildCitation(chapter, 'apa', 'en'), /In Handbook of Knowledge Tools \(pp\. 45–68\)\. Academic Press\. https:\/\/doi\.org\/10\.1000\/chap-1/)
+  assert.match(buildCitation(chapter, 'ieee', 'en'), /in Handbook of Knowledge Tools\. Academic Press, 2026, pp\. 45–68, doi: 10\.1000\/chap-1\.$/)
   const chapBib = buildBibtex(chapter)
   assert.match(chapBib, /^@incollection\{/)
   assert.match(chapBib, /booktitle=\{Handbook of Knowledge Tools\}/)
@@ -128,8 +128,8 @@ test('多文献类型（会议论文、图书章节、专著、学位论文、�
     containerTitle: 'Proceedings of SIGIR', publisher: 'ACM',
     year: 2025, language: 'en', volume: '', issue: '', page: '101-110', url: '', isbn: '',
   }
-  assert.equal(buildCitation(conf, 'gb-t-7714', 'zh'), 'Li Wei. Fast Indexing[C]//Proceedings of SIGIR. ACM, 2025: 101-110.')
-  assert.match(buildCitation(conf, 'apa', 'en'), /In Proceedings of SIGIR \(pp\. 101-110\)\. ACM\. https:\/\/doi\.org\/10\.1000\/conf-1/)
+  assert.equal(buildCitation(conf, 'gb-t-7714', 'zh'), 'LI W. Fast Indexing[C]//Proceedings of SIGIR. ACM, 2025: 101-110.')
+  assert.match(buildCitation(conf, 'apa', 'en'), /In Proceedings of SIGIR \(pp\. 101–110\)\. ACM\. https:\/\/doi\.org\/10\.1000\/conf-1/)
 
   const thesis = {
     doi: '', type: 'dissertation', title: 'Neural Citations',
@@ -137,14 +137,14 @@ test('多文献类型（会议论文、图书章节、专著、学位论文、�
     containerTitle: '', publisher: 'Tsinghua University',
     year: 2024, language: 'zh', volume: '', issue: '', page: '', url: 'https://example.org/thesis', isbn: '',
   }
-  assert.equal(buildCitation(thesis, 'gb-t-7714', 'zh'), 'Zhou Mei. Neural Citations[D]. Tsinghua University, 2024.')
+  assert.equal(buildCitation(thesis, 'gb-t-7714', 'zh'), 'ZHOU M. Neural Citations[D]. Tsinghua University, 2024.')
   assert.doesNotMatch(buildCitation(thesis, 'gb-t-7714', 'zh'), /引用日期/)
   assert.match(buildCitation(thesis, 'mla', 'en'), /Tsinghua University, 2024\. https:\/\/example\.org\/thesis/)
-  assert.match(buildCitation(thesis, 'chicago', 'en'), /\(Tsinghua University, 2024\)\. https:\/\/example\.org\/thesis/)
+  assert.match(buildCitation(thesis, 'chicago', 'en'), /^Mei Zhou, "Neural Citations" \(Tsinghua University, 2024\), https:\/\/example\.org\/thesis\.$/)
 
   const proc = { ...conf, type: 'proceedings', containerTitle: '', page: '' }
   assert.match(buildBibtex(proc), /^@proceedings\{/)
-  assert.equal(buildCitation(proc, 'gb-t-7714', 'zh'), 'Li Wei. Fast Indexing[C]. ACM, 2025.')
+  assert.equal(buildCitation(proc, 'gb-t-7714', 'zh'), 'LI W. Fast Indexing[C]. ACM, 2025.')
 
   const unsafeBib = buildBibtex({ ...work, volume: '12{a}', issue: '3%4', page: '10_12' })
   assert.match(unsafeBib, /volume=\{12\\\{a\\\}\}/)
@@ -153,7 +153,7 @@ test('多文献类型（会议论文、图书章节、专著、学位论文、�
 
   // CSL standard type aliases (paper-conference, article-journal, chapter, thesis) & empty-container / whitespace-title edge cases
   const cslConf = { ...conf, type: 'paper-conference' }
-  assert.equal(buildCitation(cslConf, 'gb-t-7714', 'zh'), 'Li Wei. Fast Indexing[C]//Proceedings of SIGIR. ACM, 2025: 101-110.')
+  assert.equal(buildCitation(cslConf, 'gb-t-7714', 'zh'), 'LI W. Fast Indexing[C]//Proceedings of SIGIR. ACM, 2025: 101-110.')
   assert.match(buildBibtex(cslConf), /^@inproceedings\{/)
   const cslJournalNoVenue = { ...work, type: 'article-journal', containerTitle: '', title: '   ' }
   assert.match(buildCitation(cslJournalNoVenue, 'gb-t-7714', 'en'), /\(Untitled\)\[J\]\. 2024, 600\(12\): 1-9\.$/)

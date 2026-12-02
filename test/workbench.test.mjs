@@ -156,7 +156,7 @@ test('Literal authors and compound surnames retain their boundaries in citation 
     assert.doesNotMatch(buildCitation(institution, style, 'en'), /World, Health/)
   }
   assert.match(buildCitation(people, 'mla', 'en'), /^de la Cruz, Maria, and Johannes van der Waals\./)
-  assert.match(buildCitation(people, 'chicago', 'en'), /^Maria de la Cruz, Johannes van der Waals,/)
+  assert.match(buildCitation(people, 'chicago', 'en'), /^Maria de la Cruz and Johannes van der Waals, "Name example" \(2025\)\.$/)
 })
 test('English error responses and missing-data placeholders do not change bibliographic content', async t => {
   const w = await workbench(t), p = await w.preview({ kind: 'doi', text: 'Invalid DOI' })
@@ -167,7 +167,10 @@ test('English error responses and missing-data placeholders do not change biblio
   const rows = await parseCitationInput({ kind: 'doi', text: '10.1000/a' }), work = rows[0].work
   assert.match(buildCitation(work, 'gb-t-7714', 'en'), /Anonymous.*Untitled/); assert.match(buildCitation(work, 'gb-t-7714', 'zh'), /佚名/); assert.equal(work.title, '')
   const withAuthors = { ...work, title: '原始中文标题', authors: Array.from({ length: 4 }, (_, i) => ({ family: 'Name' + i, given: '', name: '' })) }
-  assert.match(buildCitation(withAuthors, 'gb-t-7714', 'en'), /et al\. 原始中文标题/); assert.doesNotMatch(buildCitation(withAuthors, 'gb-t-7714', 'en'), /et al\.\./)
+  // 「等 / et al.」 follows the cited work's language (here its Chinese title), not the UI language.
+  assert.match(buildCitation(withAuthors, 'gb-t-7714', 'en'), /^NAME0, NAME1, NAME2, 等\. 原始中文标题/)
+  const englishTitled = { ...withAuthors, title: 'Original English title' }
+  assert.match(buildCitation(englishTitled, 'gb-t-7714', 'zh'), /^NAME0, NAME1, NAME2, et al\. Original English title/); assert.doesNotMatch(buildCitation(englishTitled, 'gb-t-7714', 'zh'), /et al\.\./)
 })
 test('operation: remove deletes by id or citekey atomically, prunes orphaned sources, and allows re-import', async t => {
   const w = await workbench(t), tool = buildBatchTool(w)

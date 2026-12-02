@@ -396,7 +396,8 @@ test('dsh-cite CSS bundle enforces Never-Too-Dark slate, 13 [data-dsh-style] pre
     assert.match(cssText, /\.cite-capsule/)
     assert.match(cssText, /\.cite-zettelkasten/)
     assert.match(cssText, /max-inline-size:\s*420px/)
-    assert.match(CLIENT_BUNDLE, /__stardustUpdatesFooter\(React, 'dsh-cite'\)/)
+    // lib/client.js is compacted at build time; spacing between arguments is not significant.
+    assert.match(CLIENT_BUNDLE, /__stardustUpdatesFooter\(React,\s*'dsh-cite'\)/)
   } finally {
     mounted.cleanup()
   }

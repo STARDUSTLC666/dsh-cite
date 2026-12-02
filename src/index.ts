@@ -12,6 +12,7 @@ import { registerUpdates } from '@stardustlc/dsh-updates'
 import { resolveConfig, type CiteConfig } from './config.js'
 import { buildCiteTools, type CiteToolDefinition } from './tools.js'
 import { CitationWorkbench, buildBatchTool } from './citation-workbench.js'
+import { CrossrefCache } from './crossref.js'
 
 /** cordis 服务注入：apply 里要用 ctx.tools。 */
 export const name = 'cite'
@@ -39,7 +40,9 @@ export function apply(ctx: CitePluginContext, config?: CiteConfig | null): void 
   }
 
   const disposers: Array<() => void> = []
-  const workbench = new CitationWorkbench(cfg)
+  // One DOI cache per plugin instance: tools and the workbench share lookups.
+  const cache = new CrossrefCache()
+  const workbench = new CitationWorkbench(cfg, undefined, undefined, cache)
   let disposed = false
   const dispose = () => {
     if (disposed) return
@@ -48,7 +51,7 @@ export function apply(ctx: CitePluginContext, config?: CiteConfig | null): void 
     for (const fn of disposers.splice(0).reverse()) fn?.()
   }
   try {
-    for (const definition of [...buildCiteTools(cfg), buildBatchTool(workbench)]) disposers.push(ctx.tools.register(definition))
+    for (const definition of [...buildCiteTools(cfg, undefined, cache), buildBatchTool(workbench)]) disposers.push(ctx.tools.register(definition))
     ctx.inject?.(['connection'], host => {
       const remove = host.connection?.fetch?.register({ path: workbench.route, methods: ['GET', 'POST'], requestBody: 'buffered', fetch: (request: Request) => workbench.fetch(request) })
       const preferences = host.connection?.fetch?.register({ path: '/api/dsh-cite/preferences', methods: ['GET'], requestBody: 'buffered', fetch: () => Response.json({ hideWorkbench: cfg.hideWorkbench }, { headers: { 'cache-control': 'no-store' } }) })

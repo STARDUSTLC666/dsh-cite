@@ -1,5 +1,29 @@
 # 更新记录
 
+## 0.14.0 (2026-12-02)
+
+- **引文格式对照 GB/T 7714-2015、APA 7、IEEE、MLA 9、Chicago 17 逐项修正**：
+  - GB/T 7714：中日韩文字姓名不再插入空格（「张三」而非「张 三」）；西文姓名按标准写成「SMITH J」「PEEBLES P Z」，连字符名写成「J-P」；「等 / et al.」与「佚名 / Anonymous」改按被引文献的语言选择（依次看元数据 `language`、题名用字、作者用字，都没有时才看界面语言）。
+  - GB/T 7714：电子文献引用日期改用本机日历日期，北京时间凌晨不再差一天；按标准写成 `(2001)[2026-12-02]`，不再带「引用日期 / cited」字样；非在线资源不再输出引用日期；无卷号的期刊写成 `2010(3): 12-15`，只有页码时写成 `2010: 12-15`；数据集使用 `[DS]` / `[DS/OL]`；图书不再附 ISBN（不属于 GB/T 7714 著录项）。
+  - APA 7：无作者时题名移到作者位置；连字符名缩写为 `J.-P.`；页码范围用 en dash；只有期号时写成 `Journal, (3), 12–15`。
+  - IEEE：两位作者写成「A and B」，三位及以上用连续逗号；DOI 写成 `…, 2024, doi: 10.xxxx/xxx.`；图书题名不加引号；会议论文与图书章节先写年份再写页码；单页写 `p. 5`。
+  - MLA 9：无作者时以题名开头；图书、学位论文等独立作品题名不加引号；图书章节与会议论文补出版者；缺失年份时省略，不写 `n.d.`；单页写 `p.`；DOI / URL 后补句点。
+  - Chicago 17 注释格式：两位作者用 `and`，三位用连续逗号，四位及以上用 `et al.`；逗号放进引号内；DOI 作为最后一个元素用逗号连接并以句点结尾；图书章节写成「in 书名 (出版者, 年份)」，图书写成「书名 (出版者, 年份)」，学位论文题名加引号；无作者时以题名开头。
+  - `buildCitation` 新增可选第 4 个参数 `{ accessed, timeZone }`，新增导出 `citationDate()`；`cite_format` 的 `lang` 现在只决定缺失数据的占位词。数据模型没有出版地字段，图书类条目仍不输出出版地。
+- **Crossref 缓存、并发合并与限流重试**：
+  - 新增 `CrossrefCache`：同一 DOI 的成功结果在插件进程内缓存 10 分钟（LRU，最多 256 个 DOI，大小写不敏感），`cite_lookup` / `cite_format` / `cite_bibtex` / `cite_check` 与工作台补全共用；`lookup → format → bibtex` 从 3 次请求降为 1 次，题录检索结果也会预热缓存。失败结果不缓存。
+  - 并发的同一 DOI 查询合并为一次请求；某个调用者取消只影响它自己，最后一个等待者离开时才中止共享请求并释放连接。
+  - HTTP 429 / 500 / 502 / 503 / 504 按 `Retry-After`（秒数或 HTTP 日期；缺省时 300 ms、600 ms 退避）最多重试 2 次。所有尝试共用 `timeoutMs` 期限，等待时间超出剩余期限时直接报告真实状态码；每次失败响应的响应体都会释放。
+- **文献库按文件身份缓存**：`library.json` 校验通过后按 dev / ino / size / mtime 缓存快照，文件未变时 `list` / `export` / `preview` / `source` / `enrich` 不再整库重读和重新校验；其他进程或窗口的写入（包括同尺寸的原地改写）会在下一次读取时被发现并重新完整校验，本进程自己的写入直接更新缓存。500 条、约 8 MiB 的库上，`list()` 由 33 ms 降到 5.6 ms，`export(references)` 由 33 ms 降到 3.2 ms。`CitationStore.read()` 默认仍返回可变副本，新增 `read({ shared: true })` 只读快照。
+- **`cite_batch` 紧凑渲染**：模型读到的文本由 `JSON.stringify(value, null, 2)` 改为每行一条紧凑 JSON 记录、省略空字段、导出内容与原始来源原文直出（不再 JSON 转义，`source` 也不再输出两遍）、末行重复修订号，宿主只保留头尾时仍能读到完整记录和修订号；工具返回的 `value` 结构不变。60 条文献的测试库上，`list` 渲染减少约 51%，`preview` 约 59%，`source` 约 50%，完整备份约 42%。
+- **前端包体积**：构建时对内联 CSS 和工作台脚本做等价压缩，只去掉注释和无意义空白，共享模板源码不改；内联 CSS 改用单引号字面量，不再转义双引号。`lib/client.js` 由 524,022 字节降到 425,509 字节（−18.8%），其中内联 CSS 由约 165 KiB 降到约 126 KiB。构建会比对压缩前后程序的 AST，不一致时拒绝写出；dsh-updates 的共享包装代码保持原样。
+- 测试由 88 项增至 116 项。
+- **Standards-checked citations, Crossref cache and retries, library snapshot cache, compact `cite_batch` output, smaller client**:
+  - GB/T 7714: no space inside CJK names; Western names as `SMITH J`; `等` / `et al.` and `佚名` / `Anonymous` follow the cited work's language; access dates use the local calendar day in the standard `[YYYY-MM-DD]` form. APA 7, IEEE, MLA 9 and Chicago 17 fixes cover author lists, no-author entries, quoting of standalone titles, DOI placement, page labels and en dash ranges.
+  - One cached, coalesced Crossref request per DOI across all tools and workbench enrichment; 429 / 5xx retries honor `Retry-After` within `timeoutMs`.
+  - `library.json` snapshots are keyed by dev / ino / size / mtime, so unchanged libraries are not re-read or re-validated, while writes by other processes are still detected: `list()` 33 ms → 5.6 ms on a 500-entry, 8 MiB library.
+  - `cite_batch` renders one compact JSON record per line with empty fields omitted; `value` is unchanged. `lib/client.js` shrinks from 524,022 to 425,509 bytes through AST-verified build-time compaction.
+
 ## 0.13.2 (2026-11-28)
 
 - 更新详情页现在会保留较新检查的结果，慢轮询返回时不再把版本或任务状态退回旧值。

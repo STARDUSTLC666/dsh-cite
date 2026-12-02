@@ -5,7 +5,7 @@
  * @module dsh-cite/tools
  */
 import { type ResolvedCiteConfig } from './config.js';
-import { type FetchLike } from './crossref.js';
+import { CrossrefCache, type FetchLike } from './crossref.js';
 export interface ContentBlock {
     type: 'text';
     text: string;
@@ -26,7 +26,7 @@ export interface CiteToolDefinition {
     timeoutMs?: number;
 }
 export declare const MAX_DOI_CHECKS = 50;
-export declare function checkDois(text: string, cfg: ResolvedCiteConfig, limit: number, fetchImpl?: FetchLike, signal?: AbortSignal): Promise<{
+export declare function checkDois(text: string, cfg: ResolvedCiteConfig, limit: number, fetchImpl?: FetchLike, signal?: AbortSignal, cache?: CrossrefCache): Promise<{
     count: number;
     results: ({
         doi: string;
@@ -42,4 +42,5 @@ export declare function checkDois(text: string, cfg: ResolvedCiteConfig, limit: 
         error: string;
     })[];
 }>;
-export declare function buildCiteTools(cfg: ResolvedCiteConfig, fetchImpl?: FetchLike): CiteToolDefinition[];
+/** cache 在 cite_lookup / cite_format / cite_bibtex / cite_check 之间共享同一 DOI 的查询结果。 */
+export declare function buildCiteTools(cfg: ResolvedCiteConfig, fetchImpl?: FetchLike, cache?: CrossrefCache): CiteToolDefinition[];

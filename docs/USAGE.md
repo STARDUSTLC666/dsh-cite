@@ -20,7 +20,7 @@ BibTeX 导入、导出保留 URL 与 DOI；数学比较符不作为任意 HTML �
 
 多窗口冲突不会被静默覆盖：提示会说明库已在别处更新、当前输入仍然保留，并提供「重新预览当前输入」这一条恢复路径；冲突期间「保存所选」保持禁用并给出原因。导出前检查里的范围、条数与缺失字段来自当前本地数据，切换范围会立即重新计算。
 
-界面跟随 DSH 的中文 / English 设置，不翻译或复制文献数据。导出支持 GB/T 7714、APA、IEEE、MLA、Chicago 五种基本格式；不同文献类型、学校或期刊的细节要求需另行核对。
+界面跟随 DSH 的中文 / English 设置，不翻译或复制文献数据。导出支持 GB/T 7714、APA、IEEE、MLA、Chicago 五种基本格式；不同文献类型、学校或期刊的细节要求需另行核对。GB/T 7714 的中日韩文字姓名不加空格（张三），西文姓名写成「SMITH J」；「等 / et al.」和「佚名 / Anonymous」按被引文献的语言选择（先看元数据 language，再看题名和作者用字），与界面语言无关；电子文献引用日期按本机日期写成 `[YYYY-MM-DD]`。数据模型没有出版地字段，图书类条目不输出出版地。
 
 每批最多 256 KiB / 100 条，库最多 500 条；本地解析有 5 秒时间限制。文献库保存在 `DSH_HOME/data/dsh-cite/library.json`。并发窗口的修订检查会阻止旧预览覆盖新数据；遇到冲突，保留输入并刷新、重新预览。损坏的库文件会保留，不会自动重置。
 
@@ -34,6 +34,8 @@ BibTeX 解析使用 Citation.js 的本地解析器，支持宏、嵌套括号、
 | `cite_format` | 生成基本格式引文 | `doi` 必填；`style`：gb-t-7714 / apa / ieee / mla / chicago |
 | `cite_bibtex` | 生成 BibTeX 条目 | `doi` 必填；`key` 可选 |
 | `cite_check` | 从文本提取 DOI 并并发校验是否存在（并发 3，保持输入顺序） | `text` 必填；`maxChecks` 1-50 默认 10 |
+
+同一 DOI 的 Crossref 结果在插件进程内缓存 10 分钟（最多 256 个 DOI，只缓存成功结果），`cite_lookup` / `cite_format` / `cite_bibtex` / `cite_check` 与工作台补全共用缓存，并发的同一 DOI 查询合并为一次请求。Crossref 返回 429 / 500 / 502 / 503 / 504 时按 `Retry-After`（缺省 300 ms、600 ms 退避）最多重试 2 次，总耗时不超过 `timeoutMs`。`cite_batch` 给模型看的文本是紧凑格式：每行一条 JSON 记录、省略空字段、导出内容与原始来源原文直出、末行重复修订号；工具返回的 `value` 结构不变。
 | `cite_health` | 自检：探测 Crossref 连通性并报告延迟 | 无 |
 | `cite_batch` | 本地文献工作台，与设置页共用文献库 | `action`（或 `operation`）：list / source / preview / import / enrich / update / remove / job / cancel / export |
 
@@ -61,7 +63,7 @@ dsh plugin --profile web remove dsh-cite
 用户：给我 10.1038/nature14539 的 GB/T 7714 引用
 Agent：
   cite_format { doi: "10.1038/nature14539", style: "gb-t-7714" }
-  → LeCun Y, Bengio Y, Hinton G. Deep learning[J]. Nature, 2015, 521(7553): 436-444.
+  → LECUN Y, BENGIO Y, HINTON G. Deep learning[J]. Nature, 2015, 521(7553): 436-444.
 
 用户：检查这段参考文献的 DOI 是否有效
 Agent：

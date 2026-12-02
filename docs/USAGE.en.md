@@ -37,9 +37,13 @@ Local BibTeX parsing uses Citation.js, including macros, nested braces, literal 
 
 `preview` accepts `kind: doi / bibtex`, `text` and optional `label`, returning a preview ID and zero-based row indices. `import` accepts that `preview` and a `selection` array. `source` fetches raw import text on demand by `id`/`sourceId` or `ids`. `enrich` accepts saved entry `ids` and the current `revision`, returning a job ID; use `job` / `cancel` to inspect or cancel it. `update` atomically edits entry metadata (`id`, `work`, optional `bibKey`/`citekey`) with `expectedRevision` conflict protection, automatically pruning resolved Crossref conflicts and clearing stale Crossref status when the DOI changes. `remove` deletes entries atomically by `id`, unique `citekey`, or `ids` with `expectedRevision` conflict protection. `export` accepts `kind: bibtex / references / backup`, optional `style` / `lang`, and optional entry `ids`; full backups cannot be scoped to a selection.
 
+The text the model reads from `cite_batch` is compact: one JSON record per line, empty fields omitted, export content and original sources verbatim, and the revision repeated on the last line. The returned `value` keeps its shape.
+
+GB/T 7714 writes CJK names without an inner space (张三) and Western names as `SMITH J`. `等` / `et al.` and `佚名` / `Anonymous` follow the cited work's language (metadata `language`, then the script of the title and authors), not the UI language. Access dates use the local calendar day as `[YYYY-MM-DD]`. The data model has no place-of-publication field, so book-like entries omit it.
+
 ## Network and data
 
-Import, deduplication, formatting and backups work offline. Explicit enrichment sends selected DOIs to Crossref. Existing lookup, search and health tools also contact Crossref. The plugin does not upload BibTeX files, original source text or the entire library. No separate API key is needed.
+Import, deduplication, formatting and backups work offline. Explicit enrichment sends selected DOIs to Crossref. Successful Crossref lookups are cached in the plugin process for 10 minutes (up to 256 DOIs) and shared by `cite_lookup`, `cite_format`, `cite_bibtex`, `cite_check` and workbench enrichment; concurrent lookups of one DOI share a single request. HTTP 429 / 500 / 502 / 503 / 504 responses are retried up to twice, honoring `Retry-After` (otherwise 300 ms, then 600 ms), within `timeoutMs`. Existing lookup, search and health tools also contact Crossref. The plugin does not upload BibTeX files, original source text or the entire library. No separate API key is needed.
 
 No VPN or proxy is required by the plugin. Online queries depend on whether your network can reach Crossref; failures preserve saved data and can be retried later. The plugin and its new Citation.js / proper-lockfile dependencies are MIT licensed.
 

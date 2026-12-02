@@ -1,4 +1,4 @@
-import { type FetchLike, type Work } from './crossref.js';
+import { CrossrefCache, type FetchLike, type Work } from './crossref.js';
 import { CitationStore } from './citation-store.js';
 import { type ImportRow, type FieldConflict } from './citation-model.js';
 import { type ResolvedCiteConfig } from './config.js';
@@ -25,6 +25,7 @@ export interface EnrichmentJob {
 export declare class CitationWorkbench {
     readonly cfg: ResolvedCiteConfig;
     readonly fetchImpl: FetchLike;
+    readonly cache: CrossrefCache;
     readonly route = "/api/dsh-cite/library";
     readonly store: CitationStore;
     private previews;
@@ -32,7 +33,7 @@ export declare class CitationWorkbench {
     private lifetime;
     private parsing;
     private startingEnrichment;
-    constructor(cfg: ResolvedCiteConfig, root?: string, fetchImpl?: FetchLike);
+    constructor(cfg: ResolvedCiteConfig, root?: string, fetchImpl?: FetchLike, cache?: CrossrefCache);
     private live;
     list(): Promise<{
         jobs: EnrichmentJob[];

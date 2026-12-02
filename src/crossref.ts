@@ -120,6 +120,49 @@ function fetchResponse(fetcher: FetchLike, url: string, headers: Record<string, 
   return withAbort(pending, signal)
 }
 
+/** Rate limits and transient gateway failures; 501/505 and 4xx are permanent. */
+const RETRY_STATUSES = new Set([429, 500, 502, 503, 504])
+export const CROSSREF_MAX_RETRIES = 2
+const RETRY_BASE_MS = 300
+const MAX_RETRY_DELAY_MS = 10000
+
+/** Retry-After 支持秒数与 HTTP 日期；缺省时指数退避（300 ms、600 ms）。 */
+export function retryDelayMs(retryAfter: string | null | undefined, attempt: number, now = Date.now()): number {
+  const value = retryAfter?.trim()
+  if (value) {
+    if (/^\d+$/.test(value)) return Number(value) * 1000
+    const at = Date.parse(value)
+    if (Number.isFinite(at)) return Math.max(0, at - now)
+  }
+  return RETRY_BASE_MS * 2 ** attempt
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return }
+    const done = () => { signal.removeEventListener('abort', abort); resolve() }
+    const timer = setTimeout(done, ms)
+    const abort = () => { clearTimeout(timer); reject(signal.reason) }
+    signal.addEventListener('abort', abort, { once: true })
+  })
+}
+
+/**
+ * One Crossref request with bounded retries. All attempts share the caller's
+ * deadline, so a long Retry-After surfaces the HTTP status instead of stalling the tool.
+ */
+async function requestWithRetry(fetcher: FetchLike, url: string, headers: Record<string, string>, deadline: AbortSignal, budgetEndsAt: number): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetchResponse(fetcher, url, headers, deadline)
+    if (response.ok || !RETRY_STATUSES.has(response.status) || attempt >= CROSSREF_MAX_RETRIES) return response
+    const delay = retryDelayMs(response.headers?.get('retry-after'), attempt)
+    if (delay > MAX_RETRY_DELAY_MS || Date.now() + delay >= budgetEndsAt - 50) return response
+    // Release the unread error body before waiting so the connection can be reused.
+    void response.body?.cancel().catch(() => {})
+    await sleep(delay, deadline)
+  }
+}
+
 /** Bound both declared and chunked responses before allocating a JSON document. */
 async function responseJson(response: Response, signal: AbortSignal): Promise<unknown> {
   if (signal.aborted) void response.body?.cancel().catch(() => {})
@@ -156,11 +199,12 @@ async function responseJson(response: Response, signal: AbortSignal): Promise<un
 export async function lookupDoi(doi: string, cfg: ResolvedCiteConfig, fetchImpl?: FetchLike, signal?: AbortSignal): Promise<Work> {
   const clean = assertDoi(doi)
   signal?.throwIfAborted()
+  const budgetEndsAt = Date.now() + cfg.timeoutMs
   const deadline = requestSignal(cfg.timeoutMs, signal)
   const fetcher = fetchImpl ?? (globalThis.fetch as unknown as FetchLike)
   let response: Response
   try {
-    response = await fetchResponse(fetcher, CROSSREF_API + encodeURIComponent(clean), makeHeaders(cfg), deadline)
+    response = await requestWithRetry(fetcher, CROSSREF_API + encodeURIComponent(clean), makeHeaders(cfg), deadline, budgetEndsAt)
   } catch (error) {
     signal?.throwIfAborted()
     if (deadline.aborted) throw new Error('Crossref 请求超时，请稍后重试；本地文献已保留。')
@@ -194,13 +238,14 @@ export async function lookupDoi(doi: string, cfg: ResolvedCiteConfig, fetchImpl?
 export async function searchWorks(query: string, limit: number, cfg: ResolvedCiteConfig, fetchImpl?: FetchLike, signal?: AbortSignal): Promise<Work[]> {
   const q = query.trim()
   signal?.throwIfAborted()
+  const budgetEndsAt = Date.now() + cfg.timeoutMs
   const deadline = requestSignal(cfg.timeoutMs, signal)
   if (q === '') throw new Error('检索词不能为空。')
   const url = CROSSREF_API + '?query.bibliographic=' + encodeURIComponent(q) + '&rows=' + String(limit)
   const fetcher = fetchImpl ?? (globalThis.fetch as unknown as FetchLike)
   let response: Response
   try {
-    response = await fetchResponse(fetcher, url, makeHeaders(cfg), deadline)
+    response = await requestWithRetry(fetcher, url, makeHeaders(cfg), deadline, budgetEndsAt)
   } catch (error) {
     signal?.throwIfAborted()
     if (deadline.aborted) throw new Error('Crossref 请求超时，请稍后重试；本地文献已保留。')
@@ -223,6 +268,79 @@ export async function searchWorks(query: string, limit: number, cfg: ResolvedCit
   const list = Array.isArray(items) ? items : (typeof items === 'object' && items !== null ? record(items).items : [])
   if (!Array.isArray(list)) return []
   return list.map((item) => normalizeWork(record(item)))
+}
+
+export interface CrossrefCacheOptions {
+  /** 成功结果的保留时间，默认 10 分钟。 */
+  ttlMs?: number
+  /** 最多缓存多少个 DOI（LRU），默认 256。 */
+  maxEntries?: number
+}
+
+interface Flight { promise: Promise<Work>; controller: AbortController; waiters: number; settled: boolean }
+
+/**
+ * DOI 元数据缓存：同一 DOI 在 TTL 内只请求一次，并发查询合并为一个 Crossref 请求。
+ * 只缓存成功结果；每个调用者拿到独立副本。某个调用者取消只影响它自己，
+ * 最后一个等待者离开时才中止共享请求并释放连接。
+ */
+export class CrossrefCache {
+  readonly ttlMs: number
+  readonly maxEntries: number
+  private entries = new Map<string, { work: Work; expiresAt: number }>()
+  private flights = new Map<string, Flight>()
+  constructor(options: CrossrefCacheOptions = {}) {
+    this.ttlMs = Math.max(0, options.ttlMs ?? 10 * 60 * 1000)
+    this.maxEntries = Math.max(0, Math.floor(options.maxEntries ?? 256))
+  }
+  get size(): number { return this.entries.size }
+  get pending(): number { return this.flights.size }
+  clear(): void { this.entries.clear() }
+  /** Seed the cache with complete records, e.g. bibliographic search results. */
+  remember(work: Work): void {
+    if (work.doi === '' || this.maxEntries === 0 || this.ttlMs === 0) return
+    let key: string
+    try { key = assertDoi(work.doi).toLowerCase() } catch { return }
+    this.entries.delete(key)
+    this.entries.set(key, { work: structuredClone(work), expiresAt: Date.now() + this.ttlMs })
+    while (this.entries.size > this.maxEntries) this.entries.delete(this.entries.keys().next().value!)
+  }
+  async lookup(doi: string, cfg: ResolvedCiteConfig, fetchImpl?: FetchLike, signal?: AbortSignal): Promise<Work> {
+    const clean = assertDoi(doi)
+    signal?.throwIfAborted()
+    const key = clean.toLowerCase()
+    const hit = this.entries.get(key)
+    if (hit !== undefined) {
+      this.entries.delete(key)
+      if (hit.expiresAt > Date.now()) { this.entries.set(key, hit); return structuredClone(hit.work) }
+    }
+    let flight = this.flights.get(key)
+    if (flight === undefined) {
+      const controller = new AbortController()
+      const created: Flight = { controller, waiters: 0, settled: false, promise: lookupDoi(clean, cfg, fetchImpl, controller.signal) }
+      // Registered before any waiter, so it runs first: waiters see `settled` already set.
+      const settle = (work?: Work) => {
+        created.settled = true
+        if (this.flights.get(key) === created) this.flights.delete(key)
+        if (work !== undefined && !controller.signal.aborted) this.remember(work)
+      }
+      created.promise.then(settle, () => settle())
+      this.flights.set(key, created)
+      flight = created
+    }
+    const joined = flight
+    joined.waiters++
+    try {
+      return structuredClone(signal === undefined ? await joined.promise : await withAbort(joined.promise, signal))
+    } finally {
+      joined.waiters--
+      if (joined.waiters === 0 && !joined.settled) {
+        // Nobody is waiting any more: stop the shared transport and forget the flight.
+        if (this.flights.get(key) === joined) this.flights.delete(key)
+        joined.controller.abort(signal?.reason ?? new Error('Crossref 查询已取消。'))
+      }
+    }
+  }
 }
 
 /** 从任意文本里提取 DOI。 */

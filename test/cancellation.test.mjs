@@ -43,14 +43,20 @@ test('Crossref HTTP errors release unread response bodies without hiding the sta
     fetcher => searchWorks('query', 2, cfg, fetcher),
   ]) {
     for (const status of [404, 429, 503]) {
-      let cancelled = false
-      const body = new ReadableStream({
-        start(controller) { controller.enqueue(new TextEncoder().encode('unread error details')) },
-        cancel() { cancelled = true; throw new Error('body cleanup failed') },
-      })
-      await assert.rejects(operation(async () => new Response(body, { status })),
+      // 429/503 are retried (Retry-After: 0 keeps this fast); every attempt's body must be released.
+      let attempts = 0, cancelled = 0
+      const fetcher = async () => {
+        attempts++
+        const body = new ReadableStream({
+          start(controller) { controller.enqueue(new TextEncoder().encode('unread error details')) },
+          cancel() { cancelled++; throw new Error('body cleanup failed') },
+        })
+        return new Response(body, { status, headers: { 'retry-after': '0' } })
+      }
+      await assert.rejects(operation(fetcher),
         status === 404 ? /不存在|HTTP 404/ : new RegExp('HTTP ' + status))
-      assert.equal(cancelled, true, 'unread HTTP ' + status + ' body must be cancelled')
+      assert.equal(attempts, status === 404 ? 1 : 3, 'HTTP ' + status + ' attempts')
+      assert.equal(cancelled, attempts, 'unread HTTP ' + status + ' bodies must be cancelled')
     }
   }
 })

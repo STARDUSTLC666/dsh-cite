@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lookupDoi, type FetchLike, type Work } from './crossref.js'
+import { CrossrefCache, type FetchLike, type Work } from './crossref.js'
 import { buildBibtex, buildCitation, readStyle } from './format.js'
 import { parseCitationInput } from './citation-parser.js'
 import { CitationStore } from './citation-store.js'
@@ -7,6 +7,7 @@ import { LibraryConflict, MAX_INPUT_BYTES, candidateKey, citationId, normalizeWo
 import { type ResolvedCiteConfig } from './config.js'
 import { checkDois, MAX_DOI_CHECKS, type CiteToolDefinition } from './tools.js'
 import { englishCitationError } from './citation-errors.js'
+import { renderBatchResult } from './batch-render.js'
 
 interface Preview { id: string; revision: number; rows: ImportRow[]; createdAt: number; input: ImportInput }
 export interface EnrichmentJob {
@@ -15,7 +16,8 @@ export interface EnrichmentJob {
 }
 interface RunningJob { view: EnrichmentJob; controller: AbortController }
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 1800)
-const summary = (state: Awaited<ReturnType<CitationStore['read']>>) => ({ revision: state.revision, entries: state.entries.map(e => ({ ...e, warnings: workWarnings(e.work) })), sources: state.sources.map(({ text: _text, ...s }) => s) })
+// Copies every entry: list() reads the store's frozen snapshot, and tool/route results must stay mutable.
+const summary = (state: Awaited<ReturnType<CitationStore['read']>>) => ({ revision: state.revision, entries: state.entries.map(e => ({ ...structuredClone(e), warnings: workWarnings(e.work) })), sources: state.sources.map(({ text: _text, ...s }) => ({ ...s })) })
 const emptyField = (v: unknown) => v === '' || v === 0 || v === undefined || (Array.isArray(v) && !v.length)
 function equivalent(a: unknown, b: unknown): boolean { return typeof a === 'string' && typeof b === 'string' ? a.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase() === b.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase() : JSON.stringify(a) === JSON.stringify(b) }
 function mergeWork(local: Work, incoming: Work): { work: Work; filled: string[]; conflicts: FieldConflict[] } {
@@ -38,14 +40,14 @@ export class CitationWorkbench {
   private lifetime = new AbortController()
   private parsing = false
   private startingEnrichment = false
-  constructor(readonly cfg: ResolvedCiteConfig, root?: string, readonly fetchImpl: FetchLike = fetchCrossref) { this.store = new CitationStore(root) }
+  constructor(readonly cfg: ResolvedCiteConfig, root?: string, readonly fetchImpl: FetchLike = fetchCrossref, readonly cache: CrossrefCache = new CrossrefCache()) { this.store = new CitationStore(root) }
   private live(): void { this.lifetime.signal.throwIfAborted() }
-  async list() { this.live(); return { ...summary(await this.store.read()), jobs: [...this.jobs.values()].map(j => structuredClone(j.view)) } }
+  async list() { this.live(); return { ...summary(await this.store.read({ shared: true })), jobs: [...this.jobs.values()].map(j => structuredClone(j.view)) } }
   async source(raw: unknown) {
     this.live()
     const opts = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : { id: raw }
     const ids = opts.ids !== undefined ? readSelection(opts.ids) : [citationId(opts.id ?? opts.sourceId)]
-    const state = await this.store.read()
+    const state = await this.store.read({ shared: true })
     const sources = ids.map(id => {
       const found = state.sources.find(s => s.id === id)
       if (!found) throw new Error('所选原始来源已不存在，请刷新。')
@@ -62,7 +64,7 @@ export class CitationWorkbench {
     let state: Awaited<ReturnType<CitationStore['read']>>
     let rows: ImportRow[]
     try {
-      state = await this.store.read()
+      state = await this.store.read({ shared: true })
       this.live()
       rows = await parseCitationInput(input, signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal)
     } finally { this.parsing = false }
@@ -96,7 +98,7 @@ export class CitationWorkbench {
     if (this.enrichmentActive()) throw new Error('已有补全任务运行中，请等待或取消。')
     this.startingEnrichment = true
     try {
-      const ids = readSelection(rawIds), state = await this.store.read()
+      const ids = readSelection(rawIds), state = await this.store.read({ shared: true })
       this.live()
       if (state.revision !== revision) throw new LibraryConflict('文献库已更新，请刷新后重新选择。')
       const entries = ids.map(id => { const entry = state.entries.find(e => e.id === id); if (!entry) throw new Error('选择中包含不存在的文献，请刷新。'); return entry })
@@ -117,7 +119,7 @@ export class CitationWorkbench {
           signal.throwIfAborted(); const e = entries[next++]
           try {
             if (!e.work.doi) throw new Error('此条目没有 DOI，无法从 Crossref 补全。')
-            const incoming = normalizeWork(await lookupDoi(e.work.doi, this.cfg, this.fetchImpl, signal))
+            const incoming = normalizeWork(await this.cache.lookup(e.work.doi, this.cfg, this.fetchImpl, signal))
             signal.throwIfAborted()
             if (incoming.doi !== e.work.doi.toLowerCase()) throw new Error('Crossref 返回的 DOI 不匹配，已保留本地记录。')
             const merged = mergeWork(e.work, incoming); patches.set(e.id, merged)
@@ -136,7 +138,7 @@ export class CitationWorkbench {
   }
   job(id: unknown): EnrichmentJob { this.live(); const j = this.jobs.get(citationId(id)); if (!j) throw new Error('任务不存在或 DSH 已重启。文献仍保留，请刷新。'); return structuredClone(j.view) }
   cancel(id: unknown): EnrichmentJob { this.live(); const j = this.jobs.get(citationId(id)); if (!j) throw new Error('任务不存在。'); if (j.view.state === 'running') j.controller.abort(); return structuredClone(j.view) }
-  dispose(): void { this.lifetime.abort(new Error('插件已卸载。')); for (const j of this.jobs.values()) j.controller.abort() }
+  dispose(): void { this.lifetime.abort(new Error('插件已卸载。')); for (const j of this.jobs.values()) j.controller.abort(); this.cache.clear(); this.store.forget() }
   private exportedBibKeys(entries: LibraryEntry[]): Map<string, string> {
     const keys = new Map<string, string>(), used = new Set<string>()
     for (const e of entries) {
@@ -270,12 +272,12 @@ export class CitationWorkbench {
     this.live()
     if (typeof text !== 'string' || !text.trim()) throw new Error('请粘贴待核查的文本。')
     if (Buffer.byteLength(text) > MAX_INPUT_BYTES) throw new Error('核查文本不能超过 256 KiB。')
-    const { count, results } = await checkDois(text, this.cfg, MAX_DOI_CHECKS, this.fetchImpl, AbortSignal.any([signal, this.lifetime.signal]))
+    const { count, results } = await checkDois(text, this.cfg, MAX_DOI_CHECKS, this.fetchImpl, AbortSignal.any([signal, this.lifetime.signal]), this.cache)
     return { count, results: results.map(row => row.error ? { ...row, errorEn: englishCitationError(row.error) } : row) }
   }
   async export(kind: unknown, style: unknown, lang: unknown, rawIds?: unknown) {
     this.live()
-    const state = await this.store.read(), ids = rawIds === undefined ? undefined : readSelection(rawIds)
+    const state = await this.store.read({ shared: true }), ids = rawIds === undefined ? undefined : readSelection(rawIds)
     const entries = ids ? ids.map(id => { const e = state.entries.find(e => e.id === id); if (!e) throw new Error('所选文献已不存在，请刷新。'); return e }) : state.entries
     if (kind === 'backup') {
       if (ids) throw new Error('完整备份包含全库及原始来源，请不要附带条目选择。')
@@ -332,7 +334,7 @@ export function buildBatchTool(workbench: CitationWorkbench): CiteToolDefinition
   return {
     name: 'cite_batch', description: '本地文献库：显式 preview 解析 DOI 列表/BibTeX（不联网），import 选择预览条目保存，list 读取，source 按需读取原始导入文本，enrich 才联网从 Crossref 补空字段且保留冲突原值，update 配合 expectedRevision 冲突保护原子修订文献元数据/引用键，remove 按 id/citekey/ids 与 expectedRevision 冲突保护原子删除条目，job/cancel 查进度或取消，export 导出基本引文/BibTeX/完整原始来源备份。单批最多100条、库最多500条；不得捏造缺失数据。',
     parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'source', 'preview', 'import', 'enrich', 'update', 'remove', 'job', 'cancel', 'export'] }, operation: { type: 'string', enum: ['list', 'source', 'preview', 'import', 'enrich', 'update', 'remove', 'job', 'cancel', 'export'], description: 'action 的兼容别名（如 remove / update / source）。' }, kind: { type: 'string', enum: ['doi', 'bibtex', 'references', 'backup'] }, text: { type: 'string', description: 'DOI 每行一条；或 BibTeX 文本，最大256KiB。' }, label: { type: 'string' }, preview: { type: 'string' }, selection: { type: 'array', items: { type: 'integer' }, description: 'preview 返回的零起始 index（1–100个）。' }, id: { type: 'string', description: '单条已保存文献 id 或原始来源 id（用于 update / remove / source）。' }, sourceId: { type: 'string', description: '原始导入来源 id（用于 source）。' }, citekey: { type: 'string', description: '单条文献引用键 bibKey（用于 remove 唯一匹配，或 update 时修改引用键）。' }, bibKey: { type: 'string', description: 'update 时新的文献引用键 bibKey（1–160 字符）。' }, work: { type: 'object', description: 'update 时要合并保存的文献元数据字段（如 title / authors / year / type / containerTitle / publisher / volume / issue / page / doi / url / isbn / language）。' }, ids: { type: 'array', items: { type: 'string' }, description: '已保存文献 id 或来源 id 列表（1–100个）。' }, expectedRevision: { type: 'integer', description: '期望的当前文献库修订号（冲突保护）。' }, revision: { type: 'integer', description: '当前文献库修订号。' }, job: { type: 'string' }, style: { type: 'string', enum: ['gb-t-7714', 'apa', 'ieee', 'mla', 'chicago'] }, lang: { type: 'string', enum: ['zh', 'en'] } } },
-    output: { schema: { type: 'object', additionalProperties: true }, render(_args, value) { return [{ type: 'text', text: JSON.stringify(value, null, 2) }] } },
+    output: { schema: { type: 'object', additionalProperties: true }, render(args, value) { return [{ type: 'text', text: renderBatchResult(args, value) }] } },
     async execute(args, exec) { const signal = typeof exec === 'object' && exec && (exec as any).signal instanceof AbortSignal ? (exec as any).signal as AbortSignal : undefined; signal?.throwIfAborted(); return workbench.dispatch(args, signal) }, timeoutMs: 15000,
   }
 }

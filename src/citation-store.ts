@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { constants, type Stats } from 'node:fs'
+import { constants, type BigIntStats } from 'node:fs'
 import fs from 'node:fs/promises'
 import { mkdir, writeFile, rename, lstat, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -10,9 +10,19 @@ import { LibraryConflict, MAX_LIBRARY, MAX_BATCH, MAX_INPUT_BYTES, citationId, n
 const MAX_FILE = 8 * 1024 * 1024
 const empty = (): CitationLibrary => ({ version: 1, revision: 0, entries: [], sources: [] })
 function validTime(v: unknown): boolean { return typeof v === 'string' && Number.isFinite(Date.parse(v)) }
-function sameFile(left: Stats, right: Stats): boolean { return left.dev === right.dev && left.ino === right.ino }
+function sameFile(left: BigIntStats, right: BigIntStats): boolean { return left.dev === right.dev && left.ino === right.ino }
+/** File identity for the parse cache. Writers replace the file (new inode); in-place edits change size or mtime. */
+function identity(info: BigIntStats): string { return info.dev + ':' + info.ino + ':' + info.size + ':' + info.mtimeNs }
 
-async function readBounded(file: string, expected: Stats): Promise<string> {
+export interface ReadOptions {
+  /**
+   * true: return the cached, deeply frozen snapshot without copying (read-only callers).
+   * Default: a private mutable copy, as before.
+   */
+  shared?: boolean
+}
+
+async function readBounded(file: string, expected: BigIntStats): Promise<{ text: string; opened: BigIntStats }> {
   const failChanged = () => new Error('文献库文件在读取期间已更换，原文件已保留。')
   const failLarge = () => new Error('文献库文件无效或过大，原文件已保留。')
   if (!expected.isFile() || expected.isSymbolicLink() || expected.size > MAX_FILE) throw failLarge()
@@ -20,9 +30,9 @@ async function readBounded(file: string, expected: Stats): Promise<string> {
   let handle
   try { handle = await fs.open(file, flags) } catch { throw failChanged() }
   try {
-    const opened = await handle.stat()
-    let current: Stats
-    try { current = await fs.lstat(file) } catch { throw failChanged() }
+    const opened = await handle.stat({ bigint: true })
+    let current: BigIntStats
+    try { current = await fs.lstat(file, { bigint: true }) } catch { throw failChanged() }
     if (!opened.isFile() || !sameFile(expected, opened) || !current.isFile() || current.isSymbolicLink() || !sameFile(opened, current)) throw failChanged()
     if (opened.size > MAX_FILE) throw failLarge()
     const chunks: Buffer[] = []
@@ -30,7 +40,7 @@ async function readBounded(file: string, expected: Stats): Promise<string> {
     for (;;) {
       const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, MAX_FILE + 1 - size))
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, null)
-      if (bytesRead === 0) return Buffer.concat(chunks, size).toString('utf8')
+      if (bytesRead === 0) return { text: Buffer.concat(chunks, size).toString('utf8'), opened }
       size += bytesRead
       if (size > MAX_FILE) throw failLarge()
       chunks.push(buffer.subarray(0, bytesRead))
@@ -40,31 +50,66 @@ async function readBounded(file: string, expected: Stats): Promise<string> {
   }
 }
 
+function validate(text: string): CitationLibrary {
+  try {
+    const v = JSON.parse(text) as CitationLibrary
+    if (v.version !== 1 || !Number.isInteger(v.revision) || v.revision < 0 || !Array.isArray(v.entries) || v.entries.length > MAX_LIBRARY || !Array.isArray(v.sources) || v.sources.length > MAX_LIBRARY) throw new Error('结构不符')
+    const sourceIds = new Set<string>(), entryIds = new Set<string>(), dois = new Set<string>()
+    for (const s of v.sources) { citationId(s.id); readImportInput(s); if (!validTime(s.createdAt) || sourceIds.has(s.id)) throw new Error('来源记录无效'); sourceIds.add(s.id) }
+    for (const e of v.entries) {
+      citationId(e.id); normalizeWork(e.work)
+      if (entryIds.has(e.id) || !Array.isArray(e.sourceIds) || !e.sourceIds.length || e.sourceIds.some(id => !sourceIds.has(id)) || typeof e.bibKey !== 'string' || e.bibKey.length > 160 || !validTime(e.createdAt) || !validTime(e.updatedAt)) throw new Error('条目记录无效')
+      if (e.work.doi && dois.has(e.work.doi.toLowerCase())) throw new Error('重复 DOI')
+      if (e.work.doi) dois.add(e.work.doi.toLowerCase())
+      if (e.crossref && (typeof e.crossref.doi !== 'string' || !validTime(e.crossref.fetchedAt) || !Array.isArray(e.crossref.filled) || !Array.isArray(e.crossref.conflicts))) throw new Error('补全记录无效')
+      entryIds.add(e.id)
+    }
+    return v
+  } catch (e) { throw new Error('文献库记录损坏，原文件已保留，请先备份再检查。' + (e instanceof Error ? e.message : '')) }
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const key of Object.keys(value)) deepFreeze((value as Record<string, unknown>)[key])
+  }
+  return value
+}
+
 export class CitationStore {
   readonly root: string
   readonly file: string
+  /** Last validated library and the identity of the file it came from. */
+  private snapshot: { key: string; library: CitationLibrary } | undefined
+  /** Number of full parse + validate passes, for diagnostics and tests. */
+  parses = 0
   constructor(root?: string) { this.root = resolve(root || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'data/dsh-cite')); this.file = join(this.root, 'library.json') }
   private async init(): Promise<void> { await mkdir(this.root, { recursive: true, mode: 0o700 }); if ((await lstat(this.root)).isSymbolicLink()) throw new Error('文献库目录不能是符号链接。') }
-  async read(): Promise<CitationLibrary> {
+  /** Drop the parse cache; the next read validates the file again. */
+  forget(): void { this.snapshot = undefined }
+  /**
+   * Every call checks the file identity (dev/ino/size/mtime). An unchanged file is
+   * served from the validated snapshot; any write by another process or window,
+   * including an in-place edit, forces a bounded re-read and full validation.
+   */
+  async read(options: ReadOptions = {}): Promise<CitationLibrary> {
     await this.init()
-    let info: Stats
-    try { info = await lstat(this.file) } catch (error: any) { if (error.code === 'ENOENT') return empty(); throw error }
-    const text = await readBounded(this.file, info)
-    try {
-      const v = JSON.parse(text) as CitationLibrary
-      if (v.version !== 1 || !Number.isInteger(v.revision) || v.revision < 0 || !Array.isArray(v.entries) || v.entries.length > MAX_LIBRARY || !Array.isArray(v.sources) || v.sources.length > MAX_LIBRARY) throw new Error('结构不符')
-      const sourceIds = new Set<string>(), entryIds = new Set<string>(), dois = new Set<string>()
-      for (const s of v.sources) { citationId(s.id); readImportInput(s); if (!validTime(s.createdAt) || sourceIds.has(s.id)) throw new Error('来源记录无效'); sourceIds.add(s.id) }
-      for (const e of v.entries) {
-        citationId(e.id); normalizeWork(e.work)
-        if (entryIds.has(e.id) || !Array.isArray(e.sourceIds) || !e.sourceIds.length || e.sourceIds.some(id => !sourceIds.has(id)) || typeof e.bibKey !== 'string' || e.bibKey.length > 160 || !validTime(e.createdAt) || !validTime(e.updatedAt)) throw new Error('条目记录无效')
-        if (e.work.doi && dois.has(e.work.doi.toLowerCase())) throw new Error('重复 DOI')
-        if (e.work.doi) dois.add(e.work.doi.toLowerCase())
-        if (e.crossref && (typeof e.crossref.doi !== 'string' || !validTime(e.crossref.fetchedAt) || !Array.isArray(e.crossref.filled) || !Array.isArray(e.crossref.conflicts))) throw new Error('补全记录无效')
-        entryIds.add(e.id)
-      }
-      return v
-    } catch (e) { throw new Error('文献库记录损坏，原文件已保留，请先备份再检查。' + (e instanceof Error ? e.message : '')) }
+    let info: BigIntStats
+    try { info = await fs.lstat(this.file, { bigint: true }) } catch (error: any) {
+      if (error.code === 'ENOENT') { this.snapshot = undefined; return empty() }
+      throw error
+    }
+    const key = identity(info)
+    let library = this.snapshot?.key === key ? this.snapshot.library : undefined
+    if (library === undefined) {
+      this.snapshot = undefined
+      const { text, opened } = await readBounded(this.file, info)
+      library = deepFreeze(validate(text))
+      this.parses++
+      // Key on what was actually read; a racing writer changes it again and is re-read next time.
+      this.snapshot = { key: identity(opened), library }
+    }
+    return options.shared ? library : structuredClone(library)
   }
   async edit(revision: unknown, mutate: (library: CitationLibrary) => void, signal?: AbortSignal): Promise<CitationLibrary> {
     if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) throw new Error('请提供当前文献库修订号。')
@@ -79,7 +124,12 @@ export class CitationStore {
       const bytes = JSON.stringify(state, null, 2)
       if (Buffer.byteLength(bytes) > MAX_FILE) throw new Error('文献库超过 8 MiB，请先备份；本次没有保存。')
       signal?.throwIfAborted()
-      await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 }); signal?.throwIfAborted(); await rename(temp, this.file)
+      await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 }); signal?.throwIfAborted()
+      // rename keeps the inode, size and mtime, so the temp file's identity is the new file's.
+      const written = await fs.lstat(temp, { bigint: true })
+      this.snapshot = undefined
+      await rename(temp, this.file)
+      this.snapshot = { key: identity(written), library: deepFreeze(structuredClone(state)) }
       return state
     } finally { await unlink(temp).catch(() => {}); await unlock() }
   }

@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.14.1 (2026-12-12)
+
+- 导入和查询 DOI 链接时去掉跟踪参数与片段，正确处理编码路径。清除缓存后，旧查询不再污染新结果；长串右括号仅需线性处理。
+- Normalize DOI resolver links without changing literal identifiers. Detach stale lookups on cache clear and trim unmatched trailing parentheses in linear time.
+- 关闭本插件的自动检查时，同时取消排队与进行中的后台检查，忽略迟到结果。手动检查和其他插件不受影响；重启时保留完整的插件更新缓存并跳过损坏记录。
+- Cancel queued and in-flight background checks per plugin without interrupting manual checks or other plugins. Keep the complete update cache across restarts and skip malformed records.
+
 ## 0.14.0 (2026-12-02)
 
 - **引文格式对照 GB/T 7714-2015、APA 7、IEEE、MLA 9、Chicago 17 逐项修正**：

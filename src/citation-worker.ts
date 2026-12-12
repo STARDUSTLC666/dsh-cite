@@ -1,7 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { Cite, type CSL } from '@citation-js/core'
 import '@citation-js/plugin-bibtex'
-import { assertDoi, type Work } from './crossref.js'
+import { assertDoi, doiUrl, type Work } from './crossref.js'
 import { MAX_BATCH, normalizeWork, plainText, workWarnings, type ImportRow } from './citation-model.js'
 import { providerText } from './citation-text.js'
 
@@ -28,7 +28,7 @@ try {
         key: clean || line,
         getWork: () => {
           const doi = assertDoi(line)
-          return normalizeWork({ doi, url: 'https://doi.org/' + doi.toLowerCase() })
+          return normalizeWork({ doi, url: doiUrl(doi.toLowerCase()) })
         },
       }
     })

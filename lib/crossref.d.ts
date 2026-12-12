@@ -28,6 +28,7 @@ export type FetchLike = (url: string, init?: {
     headers?: Record<string, string>;
     signal?: AbortSignal;
 }) => Promise<Response>;
+export declare function doiUrl(doi: string): string;
 export declare function assertDoi(value: string): string;
 export declare const CROSSREF_MAX_RETRIES = 2;
 /** Retry-After 支持秒数与 HTTP 日期；缺省时指数退避（300 ms、600 ms）。 */

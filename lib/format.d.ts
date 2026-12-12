@@ -3,7 +3,7 @@
  *
  * @module dsh-cite/format
  */
-import type { Work } from './crossref.js';
+import { type Work } from './crossref.js';
 export type CiteStyle = 'gb-t-7714' | 'apa' | 'ieee' | 'mla' | 'chicago';
 export interface CitationOptions {
     /** 电子文献引用日期；缺省为当前时间。 */

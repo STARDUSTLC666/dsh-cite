@@ -4,7 +4,7 @@
  * @module dsh-cite/format
  */
 
-import type { CiteAuthor, Work } from './crossref.js'
+import { doiUrl, type CiteAuthor, type Work } from './crossref.js'
 
 export type CiteStyle = 'gb-t-7714' | 'apa' | 'ieee' | 'mla' | 'chicago'
 
@@ -266,7 +266,7 @@ function buildGbt(work: Work, cjk: boolean, options: CitationOptions): string {
 }
 
 function apaLink(work: Work): string {
-  const link = work.doi !== '' ? 'https://doi.org/' + work.doi : work.url
+  const link = work.doi !== '' ? doiUrl(work.doi) : work.url
   return link !== '' ? ' ' + link : ''
 }
 
@@ -303,7 +303,7 @@ function buildApa(work: Work): string {
 }
 
 function doiLink(work: Work): string {
-  return work.doi !== '' ? 'https://doi.org/' + work.doi : work.url
+  return work.doi !== '' ? doiUrl(work.doi) : work.url
 }
 
 /** 生成基本 MLA 9 参考文献条目。 */

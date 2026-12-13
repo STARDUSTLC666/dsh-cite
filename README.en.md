@@ -2,9 +2,9 @@
 
 # Cite
 
-> **Arrange papers on a Spatial Citation Constellation, verify DOIs via Crossref, resolve metadata diffs in 1 click, and copy or export submission-ready citations.**
+> **Turn a list of DOIs or a BibTeX file into a bibliography.**
 
-Offline-first citation workbench and **6 AI agent tools** for DeepSeek Harness (`>=0.2.2-rc.3`): pairs a pointer-draggable, wheel-zoomable **Spatial Citation Constellation** and **Floating Zettelkasten Card HUD** with a 1-click sortable 3-pane **List** view, **5 citation styles × 14 document types**, and 13 bright themes × 8 fonts (style-matched by default).
+Preview entries and check for duplicates offline in DeepSeek Harness. When you want to check authors, titles and dates against Crossref, connect and choose which changes to keep. Copy citations in GB/T 7714, APA or IEEE style, or export BibTeX. Requires DSH `>=0.2.2-rc.3`.
 
 [![npm](https://img.shields.io/npm/v/dsh-cite)](https://www.npmjs.com/package/dsh-cite) [![CI](https://github.com/STARDUSTLC666/dsh-cite/actions/workflows/ci.yml/badge.svg)](https://github.com/STARDUSTLC666/dsh-cite/actions/workflows/ci.yml) [![downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-cite-downloads.svg)](https://www.npmjs.com/package/dsh-cite) [![total downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-cite-total-downloads.svg)](https://www.npmjs.com/package/dsh-cite) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/STARDUSTLC666/dsh-cite/blob/master/LICENSE)
 

@@ -2,9 +2,9 @@
 
 # Cite
 
-> **在「文献引力星图」中拖拽编排文献、核查 DOI、1 键消解 Crossref 差异并直接复制或导出投稿级引文。**
+> **把一批 DOI 或 BibTeX 条目整理成可直接引用的参考文献。**
 
-DeepSeek Harness（`>=0.2.2-rc.3`）离线优先学术引文工作台与 **6 个 AI 智能体工具**：融合可拖拽/滚轮缩放的**文献引力星图画布**、**悬浮 Zettelkasten 索引卡**与经典三栏排序列表（1 键切换），覆盖 **5 种主流引文格式 × 14 类学术文献**，内置 13 套明亮风格 × 8 套双层字体（默认跟随风格专属字）。
+先在 DeepSeek Harness 中离线预览、去重，再按需联网核对 Crossref 的作者、标题和年份。核对差异后选择要采纳的记录，复制 GB/T 7714、APA、IEEE 等格式的引文，或导出 BibTeX。需要 DSH `>=0.2.2-rc.3`。
 
 [![npm](https://img.shields.io/npm/v/dsh-cite)](https://www.npmjs.com/package/dsh-cite) [![CI](https://github.com/STARDUSTLC666/dsh-cite/actions/workflows/ci.yml/badge.svg)](https://github.com/STARDUSTLC666/dsh-cite/actions/workflows/ci.yml) [![downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-cite-downloads.svg)](https://www.npmjs.com/package/dsh-cite) [![total downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-cite-total-downloads.svg)](https://www.npmjs.com/package/dsh-cite) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/STARDUSTLC666/dsh-cite/blob/master/LICENSE)
 

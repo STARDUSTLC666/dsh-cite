@@ -255,6 +255,25 @@ function computeConstellationLayout(entries, edges, viewport = { width: 1200, he
     return { positions: {}, stageWidth: viewW, stageHeight: viewH, nodeWidth, nodeHeight };
   }
 
+  // Small panels have a search bar above the nodes and a folded inspector below.
+  // For a few references, use the clear middle strip instead of a virtual wide stage.
+  if (viewport.width <= 640 && count <= 3) {
+    const width = Math.max(nodeWidth + 24, viewport.width);
+    const height = Math.max(420, viewport.height);
+    const spacing = Math.min(130, Math.floor((height - 260) / count));
+    if (spacing >= minSepY || count === 1) {
+      const positions = {};
+      const inset = Math.min(36, Math.floor((width - nodeWidth - 24) / 2));
+      entries.forEach((entry, i) => {
+        positions[entry.id] = {
+          x: Math.round(width / 2 + (count === 1 ? 0 : i % 2 ? inset : -inset)),
+          y: Math.round(height / 2 + 10 + spacing * (i - (count - 1) / 2)),
+        };
+      });
+      return { positions, stageWidth: width, stageHeight: height, nodeWidth, nodeHeight };
+    }
+  }
+
   const padX = Math.ceil(nodeWidth / 2) + 24;
   const padY = Math.ceil(nodeHeight / 2) + 24;
   const halfW = nodeWidth / 2;
@@ -524,9 +543,8 @@ function filamentPath(a, b, edgeId) {
 
 function CiteZettelkastenHud({
   entry, sources, style, lang, revision, locked, running, copiedKey,
-  neighborCount, enrich, copy, onEditMetadata, onOpenRawSource, onRequestRemove, onApplyCrossrefField, t,
+  neighborCount, collapsed, onToggle, enrich, copy, onEditMetadata, onOpenRawSource, onRequestRemove, onApplyCrossrefField, t,
 }) {
-  const [collapsed, setCollapsed] = useState(false);
   const { id, work, bibKey, warnings, crossref } = entry;
   const citation = useCitationOutput({ kind: 'references', id, style, lang, revision });
   const bibtex = useCitationOutput({ kind: 'bibtex', id, lang, revision });
@@ -560,7 +578,7 @@ function CiteZettelkastenHud({
         className: 'cite-zettel-collapse',
         label: collapsed ? t('展开索引卡', 'Expand card') : t('收起索引卡', 'Collapse card'),
         'aria-expanded': !collapsed,
-        onClick: () => setCollapsed(prev => !prev),
+        onClick: onToggle,
       }),
     ),
     h('h2', { className: 'cite-zettel-title', 'data-dsh-serif': '' }, referenceTitle(entry, t)),
@@ -654,6 +672,11 @@ function CiteConstellation({
   const [viewport, setViewport] = useState({ width: 1200, height: 740 });
   const [nodePositions, setNodePositions] = useState({});
   const [draggingId, setDraggingId] = useState('');
+  const [card, setCard] = useState(null);
+  function inspect(id) {
+    setActiveId(id);
+    setCard({ id, expanded: true });
+  }
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
 
@@ -742,10 +765,11 @@ function CiteConstellation({
       const firstMatch = visibleEntries.find(e => matchedSearchIds.has(e.id));
       if (firstMatch) return firstMatch;
     }
-    return exact || visibleEntries[0];
+    return matchedSearchIds ? null : exact || visibleEntries[0];
   }, [visibleEntries, activeId, matchedSearchIds]);
 
   const selectedId = activeEntry?.id || '';
+  const collapsed = card?.id === selectedId ? !card.expanded : viewport.width <= 860;
   const connectedNeighbors = selectedId ? (adjacency.get(selectedId) || new Set()) : new Set();
   const lastSearchFocusRef = useRef('');
 
@@ -828,7 +852,7 @@ function CiteConstellation({
       }
     } catch { /* ignore */ }
     if (drag.kind === 'node' && !drag.moved) {
-      setActiveId(drag.id);
+      inspect(drag.id);
     }
     dragRef.current = null;
     setDraggingId('');
@@ -854,7 +878,10 @@ function CiteConstellation({
   }
 
   function adjustZoom(delta) {
-    setZoom(prev => Math.max(0.55, Math.min(1.55, Math.round((prev + delta) * 100) / 100)));
+    const next = Math.max(0.55, Math.min(1.55, Math.round((zoom + delta) * 100) / 100));
+    const ratio = next / zoom;
+    setPan({ x: viewport.width / 2 * (1 - ratio) + pan.x * ratio, y: viewport.height / 2 * (1 - ratio) + pan.y * ratio });
+    setZoom(next);
   }
 
   const wheelHandlerRef = useRef(null);
@@ -995,7 +1022,7 @@ function CiteConstellation({
                 suppressClickRef.current = false;
                 return;
               }
-              setActiveId(entry.id);
+              inspect(entry.id);
             },
           },
             h('span', { className: 'cite-node-head' },
@@ -1114,7 +1141,7 @@ function CiteConstellation({
           title: t('文献库为空', 'Your library is empty'),
           action: h(CiteButton, { variant: 'primary', icon: 'plus', onClick: onImport }, t('导入文献', 'Import references')),
         }, t('从 DOI 列表或 BibTeX 开始点亮文献星图。', 'Start with a DOI list or a BibTeX file to populate the constellation.')))
-        : visibleEntries.length === 0 ? h('div', { className: 'cite-constellation-empty' }, h(W.Empty, {
+        : !visibleEntries.length || matchedSearchIds?.size === 0 ? h('div', { className: 'cite-constellation-empty' }, h(W.Empty, {
           icon: 'search',
           title: t('当前筛选下没有文献', 'No references in this filter'),
           action: h(CiteButton, { icon: 'close', onClick: () => { onFilter('all'); onSearch(''); } }, t('显示全部文献', 'Show all references')),
@@ -1131,6 +1158,8 @@ function CiteConstellation({
         running,
         copiedKey,
         neighborCount: connectedNeighbors.size,
+        collapsed,
+        onToggle: () => setCard({ id: selectedId, expanded: collapsed }),
         enrich,
         copy,
         onEditMetadata,

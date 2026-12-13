@@ -5,11 +5,11 @@ function referenceTitle(entry, t) {
 function CiteLibrary({
   entries, sources, revision, t, lang, uiStyle, uiFont, loading, loaded, locked, running,
   selected, setSelected, style, setStyle, copiedKey, viewMode = 'graph', setViewMode,
+  sortBy, setSortBy, onExportSelected, onCopyError, importDraft,
   filter, search, limit, activeId, setActiveId, onSearch, onFilter, onMore, onRefresh, onImport,
   enrich, copy, onRequestRemove, onModalOpen, onEditMetadata, onOpenRawSource, onApplyCrossrefField,
 }) {
   const [openedId, setOpenedId] = useState('');
-  const [sortBy, setSortBy] = useState('added');
   const lastRow = useRef(null);
   const root = useRef(null);
   const pickerId = typeof React.useId === 'function' ? React.useId() : 'cite-style-picker';
@@ -78,6 +78,9 @@ function CiteLibrary({
   const active = (visible.find(({ entry }) => entry.id === activeId) || visible[0])?.entry;
   const open = !!active && active.id === openedId;
   const selectedIds = new Set(selected);
+  const newIds = visible.map(({ entry }) => entry.id).filter(id => !selectedIds.has(id));
+  const additions = newIds.slice(0, Math.max(0, 100 - selected.length));
+  const outside = selected.length - (visible.length - newIds.length);
   const canEnrichSelected = entries.some(entry => selectedIds.has(entry.id) && entry.work.doi);
   const searchLabel = t('搜索 DOI、标题、作者或引用键', 'Search DOI, title, author or citation key');
 
@@ -107,10 +110,11 @@ function CiteLibrary({
   async function quickCopy(entry) {
     try {
       const value = await api({ action: 'export', kind: 'references', ids: [entry.id], style, lang }, lang);
-      const text = String(value?.content || '').trim() || referenceTitle(entry, t);
+      const text = String(value?.content || '').trim();
+      if (!text) throw new Error(t('没有生成引文，请重新尝试。', 'No citation was generated. Try again.'));
       await copy(text, t('引文', 'citation'), 'row-' + entry.id);
-    } catch {
-      await copy(entry.work.doi || referenceTitle(entry, t), t('引文', 'citation'), 'row-' + entry.id);
+    } catch (err) {
+      onCopyError(err?.message || t('无法生成引文，请重试。', 'Could not format the citation. Try again.'));
     }
   }
 
@@ -126,6 +130,29 @@ function CiteLibrary({
         }
       });
     }
+  }
+
+  if (loaded && !loading && !entries.length && viewMode === 'list') {
+    return h('section', { className: 'cite-start', 'data-cite-view': 'list' },
+      h('h2', null, importDraft ? t('继续导入文献', 'Resume import') : t('添加第一篇文献', 'Add your first reference')),
+      h('p', { className: 'cite-muted' }, importDraft
+        ? t('已保留上次输入，确认后再入库。', 'Your unsaved input is ready to review.')
+        : t('先在本地检查重复项，再选择要保存的文献。', 'Check duplicates locally and choose what to save.')),
+      importDraft ? h(CiteButton, { variant: 'primary', onClick: onImport }, t('继续上次导入', 'Resume import'))
+        : h('div', { className: 'cite-start-options' },
+          [
+            ['doi', 'plus', t('粘贴 DOI', 'Paste DOIs'), t('每行一个，支持 DOI 链接', 'One per line, including DOI links')],
+            ['bibtex', 'file', t('导入 BibTeX', 'Import BibTeX'), t('粘贴文本或上传 .bib 文件', 'Paste text or open a .bib file')],
+          ].map(([id, icon, title, hint]) => h('button', {
+            key: id, type: 'button', className: 'cite-start-choice', 'aria-label': title, onClick: () => onImport(id),
+          },
+            h(W.Icon, { name: icon, size: 20 }),
+            h('span', null, h('strong', null, title), h('small', { className: 'cite-muted' }, hint)),
+            h(W.Icon, { name: 'right', size: 16 }),
+          )),
+        ),
+      h(CiteButton, { variant: 'ghost', icon: 'refresh', disabled: locked, onClick: onRefresh }, t('刷新文献库', 'Refresh library')),
+    );
   }
 
   if (viewMode === 'graph') {
@@ -200,9 +227,11 @@ function CiteLibrary({
             h('option', { value: 'author' }, t('按作者 A–Z', 'Author A–Z')),
           ),
           h(CiteButton, {
-            variant: 'ghost', disabled: locked || !visible.length,
-            onClick: () => setSelected(visible.slice(0, 100).map(({ entry }) => entry.id)),
-          }, t('选择可见项', 'Select visible')),
+            variant: 'ghost', disabled: locked || !additions.length,
+            onClick: () => setSelected([...selected, ...additions]),
+          }, additions.length < newIds.length
+            ? (additions.length ? t('再选 ' + additions.length + ' 条', 'Add ' + additions.length) : t('已达上限', 'Limit reached'))
+            : t('选择可见项', 'Select visible')),
           selected.length ? h(CiteButton, { variant: 'ghost', icon: 'close', disabled: locked, onClick: () => setSelected([]) },
             t('清空选择', 'Clear selection'),
           ) : null,
@@ -216,10 +245,6 @@ function CiteLibrary({
             title: t('暂时无法读取文献库', 'Could not load the library'),
             action: h(CiteButton, { icon: 'refresh', disabled: locked, onClick: onRefresh }, t('重新加载', 'Reload')),
           })
-          : entries.length === 0 ? h(W.Empty, {
-            icon: 'book', title: t('文献库为空', 'Your library is empty'),
-            action: h(CiteButton, { variant: 'primary', icon: 'plus', onClick: onImport }, t('导入文献', 'Import references')),
-          }, t('从 DOI 列表或 BibTeX 开始。', 'Start with a DOI list or a BibTeX file.'))
           : matches.length === 0 ? h(W.Empty, {
             icon: 'search', title: t('没有匹配的文献', 'No matching references'),
             action: h(CiteButton, { icon: 'close', onClick: () => { changeFilter('all'); onSearch(''); } }, t('清空筛选', 'Clear filters')),
@@ -241,10 +266,19 @@ function CiteLibrary({
         ) : null,
       ),
       selected.length ? h('div', { className: 'cite-selection-footer' },
+        outside || selected.length >= 100 ? h('div', { className: 'cite-selection-note', role: 'status' },
+          outside ? t('含当前列表外的 ' + outside + ' 条', outside + ' selected outside this list') : null,
+          selected.length >= 100 ? t('已达 100 条上限', '100 selected · limit reached') : null,
+        ) : null,
         h('div', { className: 'cite-actions' },
           h(CiteButton, {
+            variant: 'primary', icon: 'download', disabled: locked, onClick: onExportSelected,
+          }, t('导出所选', 'Export selected') + ' (' + selected.length + ')'),
+          h(CiteButton, {
             icon: 'refresh', spinning: Boolean(running), disabled: locked || !canEnrichSelected, onClick: () => enrich(selected),
-          }, t('从 Crossref 补全所选', 'Enrich selection from Crossref')),
+            'aria-label': t('从 Crossref 补全所选', 'Enrich selection from Crossref'),
+            title: canEnrichSelected ? t('从 Crossref 补全所选文献', 'Enrich selected entries from Crossref') : t('所选文献没有 DOI', 'No DOI in this selection'),
+          }, t('补全', 'Enrich')),
           onRequestRemove ? h(CiteButton, {
             variant: 'danger',
             icon: 'trash',
@@ -280,7 +314,7 @@ function CiteReferenceRow({ entry, byline, active, checked, copied, disabled, t,
   return h('li', {
     className: 'cite-reference-row',
     'data-dsh-row': '',
-    'data-selected': String(Boolean(active)),
+    'data-selected': String(Boolean(checked)),
     'data-active': String(Boolean(active)),
   },
     h('div', { className: 'cite-reference-check' }, h(CiteCheckbox, {

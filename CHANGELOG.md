@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.15.0 (2026-12-13)
+
+- 勾选文献后，文本和 BibTeX 默认只导出所选项。可核对标题与条数，也可切换为整库导出。完整备份单独列出，始终包含原始来源。生成引文失败时保留原剪贴板内容。
+- 窄屏默认打开列表，星图索引卡初始收起。导入预览标明重复和错误数量，保存后回到列表。跨筛选选择会保留之前的勾选，并标明列表外的已选数量。
+- Text and BibTeX exports follow the checked references. Review titles and counts before exporting, or choose the entire library. Full backups remain separate. A formatting error leaves the clipboard unchanged.
+- Narrow panels open in List with an optional constellation and a folded detail card. Import previews summarize duplicates and errors. Selections survive filtering, with a count of checked entries outside the list.
+
 ## 0.14.1 (2026-12-12)
 
 - 导入和查询 DOI 链接时去掉跟踪参数与片段，正确处理编码路径。清除缓存后，旧查询不再污染新结果；长串右括号仅需线性处理。

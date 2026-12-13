@@ -26,12 +26,18 @@ function CiteImport({
   const id = typeof React.useId === 'function' ? React.useId() : 'cite-import';
   const file = useRef(null);
   const [dragOver, setDragOver] = useState(false);
+  const review = useRef(null);
+  useEffect(() => {
+    if (preview?.id) review.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [preview?.id]);
   const inputLabel = t('DOI / BibTeX 输入', 'DOI / BibTeX input');
   const noInput = !text.trim();
   const chosenRows = new Set(chosen);
   const selectableIndices = preview
     ? preview.rows.filter(row => !row.error && !row.duplicate).map(row => row.index)
     : [];
+  const duplicateCount = preview?.rows.filter(row => row.duplicate).length || 0;
+  const invalidCount = preview?.rows.filter(row => row.error).length || 0;
   function fillSample() {
     changeImport({
       kind,
@@ -65,7 +71,7 @@ function CiteImport({
     if (dropped) return onUploadFile(dropped);
   }
   return h(CiteSubpage, {
-    title: t('DOI / BibTeX 导入预览与去重', 'DOI / BibTeX import and deduplication'),
+    title: t('导入文献', 'Import references'),
     description: t('先在本地检查重复和缺失字段，再勾选要保存的文献。', 'Review duplicates and missing fields locally, then select entries to save.'),
   },
     h('form', {
@@ -76,7 +82,7 @@ function CiteImport({
     },
       h(CiteCard, {
         className: dragOver ? 'cite-drop-active' : '',
-        title: t('批量输入', 'Batch input'),
+        title: t('1 · 输入文献', '1 · Add references'),
         actions: h('div', { className: 'cite-actions' },
           h(CiteButton, { icon: 'sparkles', disabled: locked, onClick: fillSample }, t('填入示例 DOI / BibTeX', 'Fill sample BibTeX / DOI')),
           h(CiteButton, { icon: 'upload', disabled: locked, onClick: () => file.current?.click() }, t('上传 .bib', 'Upload .bib')),
@@ -133,7 +139,7 @@ function CiteImport({
       ),
     ) : null,
     preview ? h(CiteCard, {
-      title: t('导入预览', 'Import preview'),
+      title: t('2 · 确认入库', '2 · Review and save'),
       actions: h('div', { className: 'cite-actions' },
         h(CiteButton, {
           variant: 'ghost',
@@ -153,7 +159,12 @@ function CiteImport({
         }, t('保存所选 ', 'Save selected ') + chosen.length),
       ),
     },
-      h('p', { className: 'cite-muted', role: 'status' }, preview.label + ' · ' + t('已选 ', 'Selected ') + chosen.length + '/' + preview.rows.length),
+      h('div', { ref: review, className: 'cite-review-summary', role: 'status' },
+        h('strong', null, t('已选 ' + chosen.length + ' / ' + preview.rows.length + ' 条', 'Selected ' + chosen.length + '/' + preview.rows.length)),
+        duplicateCount ? h('span', null, t('已跳过 ' + duplicateCount + ' 条重复 DOI', duplicateCount + ' duplicate DOI(s) skipped')) : null,
+        invalidCount ? h('span', null, t(invalidCount + ' 条有误', invalidCount + ' invalid')) : null,
+        preview.label ? h('span', { className: 'cite-muted' }, preview.label) : null,
+      ),
       h('ul', { className: 'cite-plain-list' }, preview.rows.map(row => h('li', { key: row.index, 'data-dsh-row': '' },
         h('div', { className: 'cite-preview-row' },
           h(CiteCheckbox, {
@@ -287,18 +298,21 @@ function CiteExport({ t, lang, entries, selected, style, setStyle, revision, sco
   const [copyError, setCopyError] = useState('');
   const selectedIds = new Set(selected);
   const picked = entries.filter(entry => selectedIds.has(entry.id));
-  const effectiveScope = scope === 'selected' && picked.length ? 'selected' : 'all';
-  const scoped = effectiveScope === 'selected' ? picked : entries;
+  // A selection can expire on refresh. Never broaden that request to the whole library.
+  const onlySelected = scope === 'selected';
+  const scoped = onlySelected ? picked : entries;
+  const countLabel = t(scoped.length + ' 条', String(scoped.length));
+  const scopeLabel = onlySelected ? t('仅所选', 'Selected only') : t('全部文献', 'Entire library');
   const preview = useCitationOutput({ kind: 'references', id: scoped[0]?.id, style, lang, revision });
   const checks = ['title', 'authors', 'year'].map(field => ({
     field, missing: scoped.filter(entry => entry.warnings.includes('missing_' + field)).length,
   }));
   const hasMissing = checks.some(check => check.missing > 0);
-  const scopedIds = effectiveScope === 'selected' ? picked.map(entry => entry.id) : undefined;
+  const scopedIds = onlySelected ? picked.map(entry => entry.id) : undefined;
+  const copyKey = kind => JSON.stringify([kind, scope, scopedIds, style, lang, revision]);
   const items = [
-    { kind: 'references', label: t('参考文献文本', 'Reference text'), detail: styleLabel(style) + ' · .txt', ids: scopedIds, copyable: true },
-    { kind: 'bibtex', label: 'BibTeX', detail: '.bib', ids: scopedIds, copyable: true },
-    { kind: 'backup', label: t('完整备份', 'Full backup'), detail: t('全库及原始导入来源', 'Entire library with original sources') + ' · .json', copyable: false },
+    { kind: 'references', label: t('参考文献文本', 'Reference text'), detail: styleLabel(style) + ' · .txt', ids: scopedIds },
+    { kind: 'bibtex', label: 'BibTeX', detail: '.bib', ids: scopedIds },
   ];
 
   async function copyExport(item) {
@@ -307,7 +321,9 @@ function CiteExport({ t, lang, entries, selected, style, setStyle, revision, sco
     setCopyError('');
     try {
       const value = await api({ action: 'export', kind: item.kind, style, lang, ...(item.ids ? { ids: item.ids } : {}) }, lang);
-      await copy(String(value?.content || '').trim(), item.label, 'export-' + item.kind);
+      const content = String(value?.content || '').trim();
+      if (!content) throw new Error(t('没有可复制的内容。', 'Nothing to copy.'));
+      await copy(content, item.label + ' · ' + countLabel, copyKey(item.kind));
     } catch (err) {
       setCopyError(err?.message || t('导出复制失败。', 'Could not copy export.'));
     } finally {
@@ -316,8 +332,8 @@ function CiteExport({ t, lang, entries, selected, style, setStyle, revision, sco
   }
 
   return h(CiteSubpage, {
-    title: t('引文导出与来源备份', 'Citation export and source backup'),
-    description: t('选择导出范围和格式，下载参考文献或备份完整文献库。', 'Choose a scope and format to download citations or back up the library.'),
+    title: t('导出引文', 'Export citations'),
+    description: t('导出范围适用于参考文献文本和 BibTeX。', 'The scope applies to text and BibTeX exports.'),
   },
     h(CiteCard, { title: t('导出前检查', 'Before you export') },
       h('div', { className: 'cite-form-grid' },
@@ -326,12 +342,12 @@ function CiteExport({ t, lang, entries, selected, style, setStyle, revision, sco
           h(CiteSegmented, {
             id: id + '-scope',
             label: t('导出范围', 'Export scope'),
-            value: effectiveScope,
+            value: scope,
             options: [
               { value: 'all', label: t('全部文献', 'Entire library') + ' · ' + entries.length },
               { value: 'selected', label: t('仅所选', 'Selected only') + ' · ' + picked.length, disabled: !picked.length },
             ],
-            onChange: onScope,
+            onChange: value => { setCopyError(''); onScope(value); },
           }),
         ),
         h('div', null,
@@ -339,6 +355,12 @@ function CiteExport({ t, lang, entries, selected, style, setStyle, revision, sco
           h(CitePicker, { id: id + '-style', label: t('引文格式', 'Citation format'), value: style, options: citationStyles, onChange: setStyle }),
         ),
       ),
+      onlySelected && picked.length ? h('details', { className: 'cite-picked' },
+        h('summary', null, t('核对所选的 ' + picked.length + ' 条文献', 'Review selection (' + picked.length + ')')),
+        h('ol', null, picked.map(entry => h('li', { key: entry.id }, referenceTitle(entry, t),
+          h('span', { className: 'cite-muted' }, [entry.work.year, entry.bibKey].filter(Boolean).map(x => ' · ' + x).join('')),
+        ))),
+      ) : null,
       h('div', { className: 'cite-chips cite-form-note' }, checks.map(({ field, missing }) =>
         h(CiteChip, { key: field, tone: missing ? 'warn' : '' },
           t('缺' + fieldName(field, t) + ' ' + missing + ' 条', missing + ' missing ' + fieldName(field, t).toLowerCase())),
@@ -351,31 +373,43 @@ function CiteExport({ t, lang, entries, selected, style, setStyle, revision, sco
       ) : h('p', { className: 'cite-muted cite-form-note' }, t('当前范围没有文献。可在引文库勾选条目，或切换到全部文献。',
         'This scope is empty. Select entries in the library or choose the entire library.')),
     ),
-    h(CiteCard, { title: t('复制与下载', 'Copy & download') },
+    h(CiteCard, { title: t('复制与下载', 'Copy & download') + ' · ' + scopeLabel + ' ' + countLabel },
       copyError ? h(W.Status, { tone: 'error' }, copyError) : null,
       h('ul', { className: 'cite-plain-list cite-downloads' }, items.map(item => {
-        const available = item.kind === 'backup' ? entries.length > 0 : scoped.length > 0;
-        const isCopied = copiedKey === 'export-' + item.kind;
+        const available = scoped.length > 0;
+        const isCopied = copiedKey === copyKey(item.kind);
         return h('li', { key: item.kind, className: 'cite-result-row', 'data-dsh-row': '' },
           h('div', null, h('strong', null, item.label), h('p', { className: 'cite-muted' }, item.detail)),
           available ? h('div', { className: 'cite-export-actions' },
-            item.copyable && copy ? h(CiteButton, {
+            copy ? h(CiteButton, {
               icon: isCopied ? 'check' : 'copy',
               'data-copied': isCopied ? 'true' : undefined,
               'data-export-copy': item.kind,
               disabled: Boolean(copyingKind),
               onClick: () => copyExport(item),
-            }, isCopied ? t('已复制', 'Copied') : t('复制全部', 'Copy all')) : null,
+            }, isCopied ? t('已复制', 'Copied') : t('复制 ', 'Copy ') + countLabel) : null,
             h('a', {
               className: 'cite-download',
-              'data-primary': String(item.kind === 'backup'),
+              'data-primary': String(item.kind === 'references'),
               href: download(item.kind, style, lang, item.ids),
               download: '',
               'aria-label': t('下载 ', 'Download ') + item.label,
-            }, h(W.Icon, { name: 'download', size: 15 }), t('下载', 'Download')),
+            }, h(W.Icon, { name: 'download', size: 15 }), t('下载 ', 'Download ') + countLabel),
           ) : null,
         );
       })),
+    ),
+    h(CiteCard, { className: 'cite-backup-card', title: t('完整备份', 'Full backup') },
+      h('div', { className: 'cite-result-row' },
+        h('p', { className: 'cite-muted' }, t(
+          '始终包含全库 ' + entries.length + ' 条文献和原始导入内容，与上方勾选无关。',
+          'Always includes all ' + entries.length + ' references and the original inputs, regardless of selection.',
+        )),
+        entries.length ? h('a', {
+          className: 'cite-download', download: '', 'aria-label': t('下载 完整备份', 'Download Full backup'),
+          href: download('backup', style, lang),
+        }, h(W.Icon, { name: 'download', size: 15 }), t('备份全库 .json', 'Back up all .json')) : null,
+      ),
     ),
   );
 }

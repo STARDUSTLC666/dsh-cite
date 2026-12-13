@@ -30,7 +30,7 @@
 .cite-workbench[data-main="true"] {
   block-size: 100%;
   padding-block-start: var(--dsh-frame-top-clearance, 0px);
-  padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
+  padding-inline-start: 0;
 }
 
 .cite-workbench[data-main="false"] {
@@ -593,8 +593,8 @@
   border-block-end: 1px dashed var(--dsw-alias-border-l2);
 }
 
-.cite-workbench .cite-reference-row[data-active="true"] {
-  background: var(--cite-active);
+.cite-workbench .cite-reference-row[data-selected="true"] {
+  background: color-mix(in srgb, var(--cite-accent) 9%, var(--cite-base));
 }
 
 .cite-workbench .cite-reference-row[data-active="true"]::before {
@@ -1451,7 +1451,7 @@
   flex: 1 1 auto;
   inline-size: 100%;
   block-size: 100%;
-  min-block-size: 420px;
+  min-block-size: 0;
   overflow: hidden;
   cursor: grab;
   user-select: none;
@@ -2060,6 +2060,12 @@
 
 @container cite-workbench (max-width: 640px) {
   .cite-workbench .cite-constellation-legend {
+    inset-block-end: 99px;
+    inset-inline-start: 10px;
+    padding: 2px 6px;
+  }
+
+  .cite-workbench :is(.cite-legend-stat, .cite-view-toggle) {
     display: none;
   }
 
@@ -2069,5 +2075,291 @@
 
   .cite-workbench .cite-zettel-actions {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Keep export actions next to their scope, separate from the full backup. */
+.cite-workbench .cite-header .dsh-header-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.cite-workbench:not([data-page="library"]) :is(.cite-quick-import, .cite-topbar-view-switch) {
+  display: none;
+}
+
+.cite-workbench :is(.cite-review-summary, .cite-selection-note) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-block-end: 6px;
+  color: var(--cite-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.cite-workbench .cite-review-summary {
+  padding: 8px 10px;
+  background: var(--cite-layer);
+  border-radius: var(--cite-radius-sm);
+  scroll-margin-block: 92px 120px;
+}
+
+.cite-workbench .cite-picked {
+  margin-block: 10px 4px;
+  overflow-wrap: anywhere;
+}
+
+.cite-workbench .cite-picked summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.cite-workbench .cite-picked ol {
+  max-block-size: 150px;
+  padding-inline-start: 26px;
+  overflow-y: auto;
+}
+
+.cite-workbench .cite-backup-card .cite-result-row {
+  flex-wrap: wrap;
+}
+
+.cite-workbench .cite-download {
+  white-space: nowrap;
+}
+
+.cite-workbench .cite-selection-footer .cite-actions {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cite-workbench .cite-selection-footer .cite-button-danger {
+  margin-inline-start: auto;
+}
+
+.cite-workbench .cite-zettelkasten[data-collapsed="true"] .cite-zettel-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container cite-workbench (min-width: 861px) and (max-width: 1060px) {
+  .cite-workbench .cite-header .cite-brand {
+    display: none;
+  }
+}
+
+@container cite-workbench (max-width: 860px) {
+  .cite-workbench .cite-header {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding-block: 7px;
+  }
+
+  .cite-workbench .cite-header :is(.dsh-header-leading, .cite-header-actions) {
+    min-inline-size: 0;
+    inline-size: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .cite-workbench .cite-header .dsh-header-tabs {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  .cite-workbench .cite-quick-import {
+    margin-inline-start: auto;
+  }
+
+  .cite-workbench .cite-reference-row[data-active="true"]::before {
+    display: none;
+  }
+
+  .cite-workbench .cite-row-actions {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .cite-workbench .cite-list-scroll {
+    overflow-x: hidden;
+  }
+
+  .cite-workbench .cite-selection {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+
+  .cite-workbench .cite-zettelkasten {
+    inset-inline: 10px;
+    inset-block-end: 8px;
+    inline-size: auto;
+    max-inline-size: none;
+    padding: 8px 12px;
+    gap: 5px;
+    touch-action: pan-y;
+  }
+
+  .cite-workbench .cite-zettelkasten[data-collapsed="true"] .cite-zettel-top .cite-chips {
+    overflow: hidden;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+
+  .cite-workbench .cite-zettel-collapse {
+    flex-shrink: 0;
+  }
+}
+
+@container cite-workbench (max-width: 570px) {
+  .cite-workbench .cite-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cite-workbench .cite-header .cite-brand {
+    display: none;
+  }
+
+  .cite-workbench .cite-card-header {
+    flex-wrap: wrap;
+  }
+
+  .cite-workbench .cite-header .w-tabs {
+    inline-size: 100%;
+    display: flex;
+  }
+
+  .cite-workbench .cite-header .w-tabs > button {
+    min-block-size: 34px;
+    padding-inline: 4px;
+  }
+
+  .cite-workbench .cite-list .cite-actions,
+  .cite-workbench .cite-card-header .cite-actions {
+    flex-wrap: wrap;
+    min-inline-size: 0;
+  }
+
+  .cite-workbench .cite-selection-footer {
+    padding: 7px 8px;
+  }
+
+  .cite-workbench .cite-selection-footer .cite-button {
+    padding-inline: 7px;
+    min-block-size: 32px;
+  }
+
+  .cite-workbench .cite-capsule {
+    inset-block-start: 8px;
+    inset-inline-start: 8px;
+    inline-size: calc(100% - 16px);
+    padding: 7px;
+    gap: 5px;
+  }
+}
+
+@container cite-workbench (max-width: 460px) {
+  .cite-workbench .cite-header .cite-quick-import,
+  .cite-workbench .cite-reference-row .cite-row-actions > :last-child {
+    display: none;
+  }
+
+  .cite-workbench .cite-filter {
+    justify-content: center;
+    flex-wrap: wrap;
+    padding-inline: 3px;
+    gap: 2px;
+  }
+
+  .cite-workbench .cite-pill-filter {
+    padding-inline: 5px;
+    white-space: normal;
+  }
+
+  .cite-workbench .cite-selection-footer .cite-actions {
+    justify-content: space-between;
+    gap: 2px;
+  }
+}
+
+.cite-workbench .cite-start {
+  padding: clamp(28px, 8cqi, 88px) 16px 20px;
+  inline-size: min(100%, 540px);
+  margin-inline: auto;
+  text-align: center;
+  overflow-y: auto;
+}
+
+.cite-workbench .cite-start h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+}
+
+.cite-workbench .cite-start-options {
+  display: grid;
+  gap: 10px;
+  margin-block: 20px 12px;
+}
+
+.cite-workbench .cite-start-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  border-radius: var(--cite-radius-md);
+  border: 1px solid var(--cite-line);
+  padding: 14px 16px;
+  font: inherit;
+  background: var(--cite-base);
+  text-align: start;
+  color: var(--cite-ink);
+  cursor: pointer;
+}
+
+.cite-workbench .cite-start-choice:is(:hover, :focus-visible) {
+  border-color: var(--cite-accent);
+  background: var(--cite-hover);
+}
+
+.cite-workbench .cite-start-choice small {
+  display: block;
+  margin-block-start: 3px;
+  font-size: 12px;
+}
+
+.cite-workbench .cite-start-choice svg:first-child {
+  color: var(--cite-accent);
+}
+
+@container cite-workbench (max-width: 400px) {
+  .cite-workbench .cite-selection-footer .cite-button {
+    gap: 3px;
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+
+  .cite-workbench .cite-selection-footer .cite-button svg {
+    display: none;
+  }
+}
+
+@container cite-workbench (max-width: 355px) {
+  .cite-workbench .cite-header .cite-header-actions {
+    gap: 3px;
+  }
+
+  .cite-workbench .cite-topbar-view-btn {
+    padding-inline: 6px;
+  }
+
+  .cite-workbench .cite-tour-trigger {
+    padding-inline: 4px;
   }
 }

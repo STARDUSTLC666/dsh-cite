@@ -1688,3 +1688,70 @@ test('Constellation Zettelkasten resolves Crossref conflicts in 1 click, List so
     mounted.cleanup()
   }
 })
+
+test('Citation exports follow the checked entries across filters and keep full backups unscoped', async () => {
+  const entries = ['Alpine', 'Bay', 'Cove'].map((title, i) => ({
+    id: 'item-' + i, bibKey: 'key-' + i, sourceIds: [], crossref: null, warnings: [],
+    work: { title, year: 2022 + i, authors: [], doi: '' },
+  }))
+  const calls = []
+  const env = createMiniEnv({
+    initialLibrary: { revision: 1, entries, sources: [], jobs: [] },
+    onApi: async body => { if (body.action === 'export') calls.push(body) },
+  })
+  const mounted = await env.mountWorkbench(true, 'en-US')
+  let root = mounted.tree
+  const one = predicate => {
+    const node = findNodes(root, predicate)[0]
+    assert.ok(node, String(predicate))
+    return node
+  }
+  const click = node => { node.attrs.onClick(); root = mounted.rerender() }
+  const button = label => one(n => n.tag === 'button' && textOf(n).includes(label))
+  const tab = label => one(n => n.attrs?.role === 'tab' && textOf(n).includes(label))
+  const check = (title, checked) => {
+    one(n => n.tag === 'input' && n.attrs?.['aria-label'] === 'Select reference ' + title).attrs.onChange({ target: { checked } })
+    root = mounted.rerender()
+  }
+  const ids = kind => new URL(one(n => n.tag === 'a' && n.attrs?.href?.includes('kind=' + kind)).attrs.href).searchParams.get('ids')
+  try {
+    click(one(n => n.attrs?.['data-view-mode'] === 'list'))
+    check('Bay', true)
+    click(tab('Export'))
+    assert.equal(ids('references'), 'item-1')
+    assert.equal(ids('bibtex'), 'item-1')
+    assert.equal(ids('backup'), null)
+    await one(n => n.attrs?.['data-export-copy'] === 'bibtex').attrs.onClick()
+    assert.deepEqual(calls.filter(b => b.kind === 'bibtex').at(-1).ids, ['item-1'])
+    click(tab('Entire library'))
+    assert.equal(ids('references'), null)
+    click(tab('Library'))
+    one(n => n.tag === 'input' && n.attrs?.type === 'search').attrs.onChange({ target: { value: 'Cove' } })
+    root = mounted.rerender()
+    assert.ok(findNodes(root, n => n.attrs?.role === 'status' && textOf(n).includes('1 selected outside')).length)
+    click(button('Select visible'))
+    click(button('Export selected'))
+    assert.equal(ids('bibtex'), 'item-1,item-2')
+    assert.equal(ids('references'), 'item-1,item-2')
+    assert.equal(ids('backup'), null)
+    click(tab('Library'))
+    click(button('Clear selection'))
+    click(tab('Export'))
+    assert.equal(ids('bibtex'), null)
+  } finally { mounted.cleanup() }
+})
+
+test('Failed citation formatting never replaces the clipboard with a DOI or title', async () => {
+  const env = createMiniEnv({ onApi: async body => {
+    if (body.action === 'export') return { ok: false, status: 409, json: async () => ({ ok: false, messageEn: 'Reference changed. Refresh.' }) }
+  } })
+  const mounted = await env.mountWorkbench(true, 'en-US')
+  try {
+    findNodes(mounted.tree, n => n.attrs?.['data-view-mode'] === 'list')[0].attrs.onClick()
+    const root = mounted.rerender()
+    const before = env.copiedClipboard
+    await findNodes(root, n => n.attrs?.['data-cite-quick-copy'] === 'entry-1')[0].attrs.onClick()
+    assert.equal(env.copiedClipboard, before)
+    assert.ok(textOf(mounted.rerender()).includes('Reference changed. Refresh.'))
+  } finally { mounted.cleanup() }
+})

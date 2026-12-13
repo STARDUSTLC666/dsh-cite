@@ -63,7 +63,10 @@ window.__ModuleLoader__.load({
       const [uiStyle, setUiStyle] = useDshStyle(React);
       const [uiFont, setUiFont] = useDshFont(React);
       const [activeTab, setActiveTab] = useState('library');
-      const [viewMode, setViewMode] = useState('graph');
+      const [preferredView, setViewMode] = useState('');
+      const [narrow, setNarrow] = useState(false);
+      const viewMode = preferredView || (narrow ? 'list' : 'graph');
+      const [sortBy, setSortBy] = useState('added');
       const [library, setLibrary] = useState(null);
       const [job, setJob] = useState(null);
       const [loading, setLoading] = useState(true);
@@ -102,7 +105,30 @@ window.__ModuleLoader__.load({
       const locked = loading || busy || running;
 
       const updateForm = values => setForm(old => ({ ...old, ...values }));
-      const setSelected = ids => updateForm({ selected: ids });
+      function setSelected(ids) {
+        updateForm({ selected: ids });
+        setExportScope(ids.length ? 'selected' : 'all');
+      }
+      function exportSelected() {
+        setExportScope('selected');
+        navigate('export');
+      }
+      useEffect(() => {
+        const el = rootRef.current;
+        if (!el || typeof ResizeObserver !== 'function') return;
+        const observer = new ResizeObserver(([entry]) => {
+          if (entry?.contentRect?.width > 0) setNarrow(entry.contentRect.width <= 860);
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+      }, []);
+      function navigate(tab) {
+        if (activeTab !== tab) {
+          setNotice('');
+          setCopiedKey('');
+        }
+        setActiveTab(tab);
+      }
       const setStyle = value => updateForm({ style: value });
 
       // Update protection: dsh-cite
@@ -230,6 +256,9 @@ window.__ModuleLoader__.load({
         const imported = result.entries.filter(entry => !oldIds.has(entry.id)).map(entry => entry.id);
         setLibrary(result);
         updateForm({ text: '', label: '', preview: null, chosen: [], selected: imported, dirty: false, conflict: false });
+        setExportScope(imported.length ? 'selected' : 'all');
+        setViewMode('list');
+        setSortBy('added');
         setActiveId(imported[0] || '');
         setFilter('all');
         setSearch('');
@@ -324,14 +353,30 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const tourSteps = [
+      const tourSteps = viewMode === 'list' ? [
+        {
+          id: 'add', selector: '.cite-start', fallback: '.cite-header-tabs', side: 'bottom',
+          title: t('从导入开始', 'Add your first references'),
+          desc: t('粘贴 DOI、上传 .bib 或填入示例。先在本地预览，确认勾选后再保存。', 'Paste DOIs, open a .bib file or try a sample. Preview locally and choose what to save.'),
+        },
+        {
+          id: 'find', selector: '.cite-searchbar', fallback: '[data-cite-topbar-view-toggle]', side: 'bottom',
+          title: t('查找与选择', 'Find and select'),
+          desc: t('点标题看详情，勾选左侧方框加入导出。切换筛选不会取消勾选。', 'Open a title for details. Tick its box to include it in an export. Filtering keeps your selection.'),
+        },
+        {
+          id: 'export', selector: '.cite-selection-footer', fallback: '.cite-header-tabs', side: 'bottom',
+          title: t('导出所选文献', 'Export selected references'),
+          desc: t('引文文本和 BibTeX 默认只导出勾选项。完整备份包含全库和原始来源。', 'Text and BibTeX follow your selection. A full backup includes the entire library and original sources.'),
+        },
+      ] : [
         {
           id: 'capsule',
           selector: '[data-tour="cite-constellation-capsule"]',
           fallback: '[data-cite-topbar-view-toggle]',
           side: 'right',
           title: t('星图控制台与「星图 / 列表」切换', 'Constellation controls & view toggle'),
-          desc: t('默认以「文献引力星图」呈现整库文献；在此切换 GB/T 7714 / APA / IEEE / MLA / Chicago 引文格式、即时高亮搜索节点、按质量筛选，或一键切回经典三栏「列表」视图。', 'Explore your library in the Spatial Citation Constellation by default—switch GB/T 7714 / APA / IEEE / MLA / Chicago styles, highlight matching nodes on the starfield, filter by quality, or toggle to the classic 3-pane List view in 1 click.'),
+          desc: t('在星图中搜索、筛选或切换引文格式。切到列表可以勾选多篇文献一起导出。', 'Search, filter or switch citation styles here. Open List to select multiple references for export.'),
         },
         {
           id: 'orbit',
@@ -380,7 +425,7 @@ window.__ModuleLoader__.load({
           const result = await api(payload, lang);
           const removedSet = new Set(targetIds);
           setLibrary(result);
-          updateForm({ selected: selected.filter(id => !removedSet.has(id)) });
+          setSelected(selected.filter(id => !removedSet.has(id)));
           if (removedSet.has(activeId)) setActiveId(result.entries[0]?.id || '');
           setRemoveModal(null);
           setNotice(t(
@@ -427,10 +472,13 @@ window.__ModuleLoader__.load({
         event.preventDefault();
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
         const node = event.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next];
-        setActiveTab(tabs[next].id);
+        navigate(tabs[next].id);
         node?.focus?.();
       }
-      const onImport = () => setActiveTab('import');
+      const onImport = type => {
+        if ((type === 'doi' || type === 'bibtex') && !dirty) updateForm({ kind: type });
+        navigate('import');
+      };
       const onRequestRemove = ids => {
         setTour(prev => (prev.open ? { ...prev, open: false } : prev));
         setRemoveModal({ ids: [...ids], conflict: false, error: '' });
@@ -446,7 +494,7 @@ window.__ModuleLoader__.load({
       };
       const switchLibraryView = nextView => {
         setViewMode(nextView);
-        if (activeTab !== 'library') setActiveTab('library');
+        if (activeTab !== 'library') navigate('library');
       };
 
       let panel;
@@ -488,7 +536,8 @@ window.__ModuleLoader__.load({
           panel = h(CiteLibrary, {
             t, lang, uiStyle, uiFont, entries, sources, revision, loading, loaded: !!library, locked, running,
             selected, setSelected, style, setStyle, copiedKey, viewMode, setViewMode,
-            filter, search, limit, activeId, setActiveId, onImport, enrich, copy, onRequestRemove,
+            sortBy, setSortBy, onExportSelected: exportSelected, onCopyError: message => { setNotice(''); setError(message); },
+            filter, search, limit, activeId, setActiveId, onImport, importDraft: dirty, enrich, copy, onRequestRemove,
             onEditMetadata, onOpenRawSource, onApplyCrossrefField: applyCrossrefField,
             onModalOpen: () => setTour(prev => (prev.open ? { ...prev, open: false } : prev)),
             onSearch: value => { setSearch(value); setActiveId(''); setLimit(pageSize); },
@@ -502,6 +551,7 @@ window.__ModuleLoader__.load({
         ref: rootRef,
         className: 'dshw cite-workbench',
         'data-main': String(Boolean(workbench)),
+        'data-page': activeTab,
         'data-dsh-style': uiStyle,
         'data-dsh-font': uiFont,
       },
@@ -512,7 +562,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dsh-header-leading' },
               h('div', { className: 'dsh-header-brand cite-brand' },
                 h('span', { className: 'dsh-header-badge cite-brand-icon', 'aria-hidden': 'true' }, h(W.Icon, { name: 'book', size: 14 })),
-                h('h1', { className: 'dsh-header-title' }, 'dsh-cite'),
+                h('h1', { className: 'dsh-header-title' }, 'Cite'),
               ),
               h('div', { className: 'dsh-header-tabs' },
                 h('div', {
@@ -529,7 +579,7 @@ window.__ModuleLoader__.load({
                     'data-tab-id': item.id,
                     'aria-selected': activeTab === item.id,
                     tabIndex: activeTab === item.id ? 0 : -1,
-                    onClick: () => setActiveTab(item.id),
+                    onClick: () => navigate(item.id),
                     onKeyDown: event => onTabKeyDown(event, index),
                   },
                     item.label,
